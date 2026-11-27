@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {Readable} from 'node:stream';
-import {handle} from './server.js';
+import {currentGlyphs, handle, useLexiconFile} from './server.js';
+const lexiconDir=mkdtempSync(join(tmpdir(),'mj-'));
+writeFileSync(join(lexiconDir,'lexicon.json'),'[]');
+useLexiconFile(pathToFileURL(join(lexiconDir,'lexicon.json')));
+test('meme characters sit in the deck beside the original sentences',()=>{
+ assert.equal(currentGlyphs().length,728);
+ for(const g of ['抽','疯','哈','基','耄','耋','鳄'])assert.equal(currentGlyphs().filter(x=>x===g).length,2);
+});
 test('four private sessions play four rounds',async ()=>{
  const cookies=[];let code,stage;
  async function req(i,op,data={},valid=true){
@@ -20,18 +31,18 @@ test('four private sessions play four rounds',async ()=>{
    for(let i=0;i<4;i++)await req(i,'ready',{ready:true});
    let s=await req(round,'draw');assert.equal(s.hand.length,8);
    assert.equal(s.counts[s.seat],8);
-   assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,128);
+   assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,currentGlyphs().length);
    await req(round,'draw',{},false);
    const tile=s.hand[0];await req(round,'discard',{tile:tile.id});
    const author=(round+1)%4;
    s=await req(author,'claim');assert(s.hand.some(x=>x.id===tile.id));
-   assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,128);
+   assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,currentGlyphs().length);
    await req(author,'discard',{tile:tile.id},false);
    const other=await req(round);assert.equal(other.hand.length,7);assert.equal(other.blocked,null);assert(!('hands' in other));
    assert.equal(other.hand.some(x=>x.id===tile.id),false);
    assert.equal(other.counts[author],8);
    assert.equal(other.counts[other.seat],7);
-   assert.equal(other.counts.reduce((a,b)=>a+b,0)+other.remaining+other.river.length,128);
+   assert.equal(other.counts.reduce((a,b)=>a+b,0)+other.remaining+other.river.length,currentGlyphs().length);
    await req(author,'propose',{ids:s.hand.map(x=>x.id)});
    await req(author,'vote',{yes:true},false);await req(round,'vote',{yes:true});await req(round,'vote',{yes:true},false);
    s=await req((round+2)%4,'vote',{yes:true});assert.equal(s.people[author].score,1);
@@ -76,7 +87,7 @@ test('one player can practice against bots',async()=>{
  assert.equal(s.people[winner].score,0);
  assert.equal(s.phase,'take');
  assert.equal(s.seat,s.active);
- assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,128);
+ assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,currentGlyphs().length);
 });
 test('four different networks join one room and keep the same seat',async()=>{
  const cookies=[];let code,stage;
@@ -101,6 +112,127 @@ test('four different networks join one room and keep the same seat',async()=>{
  assert.equal(moved.seat,0);
  assert.equal(moved.people.map(p=>p.name).join(','),'甲,友1,友2,友3');
 });
+test('an emote reaches every seat without moving the tiles',async()=>{
+ const cookies=[];let code,stage;
+ async function req(i,op,data={},ok=true){
+   const post=Boolean(op);
+   const request=Readable.from(post?[Buffer.from(JSON.stringify({op,code,stage,...data}))]:[]);
+   Object.assign(request,{url:post?'/api':'/api?code='+code,method:post?'POST':'GET',headers:{cookie:cookies[i]||'','content-type':'application/json'}});
+   let result,status;
+   await handle(request,{writeHead(n){status=n},end(text){result=JSON.parse(text)},setHeader(name,value){if(name==='set-cookie')cookies[i]=value.split(';')[0]}});
+   assert.equal(status,ok?200:400);
+   if(ok){code=result.code;stage=result.stage}
+   return result
+ }
+ const host=await req(0,'solo',{name:'小明'});
+ const before={phase:host.phase,stage:host.stage,hand:host.hand.length,counts:host.counts.join(',')};
+ const sent=await req(0,'emote',{to:1,face:'jiuzhe'});
+ assert.equal(sent.emote.from,0);
+ assert.equal(sent.emote.to,1);
+ assert.equal(sent.emote.face,'jiuzhe');
+ assert.equal(sent.phase,before.phase);
+ assert.equal(sent.stage,before.stage);
+ assert.equal(sent.hand.length,before.hand);
+ assert.equal(sent.counts.join(','),before.counts);
+ const again=await req(0,'emote',{to:2,face:'haha'},false);
+ assert.equal(again.error,'表情发得太快了');
+ const self=await req(0,'emote',{to:0,face:'haha'},false);
+ assert.equal(self.error,'请选择一位对手');
+ const missing=await req(0,'emote',{to:1,face:'nope'},false);
+ assert.equal(missing.error,'没有这个表情');
+ code=undefined;stage=undefined;
+ await req(0,'create',{name:'甲'});
+ await req(1,'join',{name:'乙'});
+ await req(0,'emote',{to:1,face:'chaofeng'});
+ const seen=await req(1);
+ assert.equal(seen.phase,'lobby');
+ assert.equal(seen.emote.from,0);
+ assert.equal(seen.emote.to,1);
+ assert.equal(seen.emote.face,'chaofeng');
+ assert.equal(seen.people[0].name,'甲');
+ assert.equal(seen.people[1].name,'乙');
+ await req(2,'join',{name:'丙'});
+ await req(3,'join',{name:'丁'});
+ for(let i=0;i<4;i++)await req(i,'ready',{ready:true});
+ const drawn=await req(0,'draw');
+ await req(0,'propose',{ids:drawn.hand.map(tile=>tile.id)});
+ const during=await req(1,'emote',{to:0,face:'wenhao'});
+ assert.equal(during.phase,'vote');
+ assert.equal(during.voted,false);
+ assert.equal(during.sentence.length,8);
+ assert.equal(during.emote.face,'wenhao');
+ assert.equal(during.hand.length,7);
+});
+test('a rejected sentence refreshes only the discarder and adds thirty seconds',async()=>{
+ const cookies=[];let code,stage;
+ async function req(i,op,data={},ok=true){
+   const post=Boolean(op);
+   const request=Readable.from(post?[Buffer.from(JSON.stringify({op,code,stage,...data}))]:[]);
+   Object.assign(request,{url:post?'/api':'/api?code='+code,method:post?'POST':'GET',headers:{cookie:cookies[i]||'','content-type':'application/json'}});
+   let result,status;
+   await handle(request,{writeHead(n){status=n},end(text){result=JSON.parse(text)},setHeader(name,value){if(name==='set-cookie')cookies[i]=value.split(';')[0]}});
+   assert.equal(status,ok?200:400);
+   if(ok){code=result.code;stage=result.stage}
+   return result
+ }
+ await req(0,'create',{name:'甲'});
+ for(let i=1;i<4;i++)await req(i,'join',{name:'友'+i});
+ let started;
+ for(let i=0;i<4;i++)started=await req(i,'ready',{ready:true});
+ assert.equal(started.phase,'take');
+ assert.equal(started.limit,15);
+ assert.deepEqual(started.waiting,[0]);
+ assert.equal(started.bonus,0);
+ const drawn=await req(0,'draw');
+ assert.equal(drawn.phase,'compose');
+ assert.equal(drawn.limit,45);
+ assert.deepEqual(drawn.waiting,[0]);
+ await req(0,'propose',{ids:drawn.hand.map(tile=>tile.id)});
+ await req(1,'vote',{yes:false});
+ const rejected=await req(2,'vote',{yes:false});
+ assert.equal(rejected.phase,'discard');
+ assert.equal(rejected.limit,40);
+ assert.equal(rejected.bonus,30);
+ assert.deepEqual(rejected.waiting,[0]);
+ assert.ok(rejected.until-Date.now()>30000);
+ assert.ok(rejected.until-Date.now()<=40000);
+ const others=await req(3);
+ assert.deepEqual(others.waiting,[0]);
+ assert.equal(others.bonus,30);
+});
+test('added words are one shared lexicon and enter the next deal',async()=>{
+ const cookies=[];let code,stage;
+ async function req(i,op,data={},ok=true){
+   const post=Boolean(op);
+   const request=Readable.from(post?[Buffer.from(JSON.stringify({op,code,stage,...data}))]:[]);
+   Object.assign(request,{url:post?'/api':'/api?code='+code,method:post?'POST':'GET',headers:{cookie:cookies[i]||'','content-type':'application/json'}});
+   let result,status;
+   await handle(request,{writeHead(n){status=n},end(text){result=JSON.parse(text)},setHeader(name,value){if(name==='set-cookie')cookies[i]=value.split(';')[0]}});
+   assert.equal(status,ok?200:400);
+   if(ok){code=result.code;stage=result.stage}
+   return result
+ }
+ await req(0,'create',{name:'甲'});
+ await req(1,'join',{name:'乙'});
+ const added=await req(0,'words',{text:'囧囧抽'});
+ assert.equal(added.lexicon,1);
+ assert.equal(added.phase,'lobby');
+ const seen=await req(1);
+ assert.equal(seen.lexicon,1);
+ const again=await req(1,'words',{text:'囧'});
+ assert.equal(again.lexicon,1);
+ const blank=await req(0,'words',{text:'   '},false);
+ assert.equal(blank.error,'请写入要加的字');
+ for(let i=2;i<4;i++)await req(i,'join',{name:'友'+i});
+ for(let i=0;i<4;i++)await req(i,'ready',{ready:true});
+ const live=await req(0);
+ assert.equal(live.counts.reduce((a,b)=>a+b,0)+live.remaining+live.river.length,730);
+ const mid=await req(0,'words',{text:'氘'});
+ assert.equal(mid.lexicon,2);
+ assert.equal(mid.counts.reduce((a,b)=>a+b,0)+mid.remaining+mid.river.length,730);
+ const saved=JSON.parse(readFileSync(join(lexiconDir,'lexicon.json'),'utf8'));
+ assert.deepEqual(saved,['囧','氘']);
+});
 test('chinese page and three.js are served',async()=>{
   async function get(url){
     const request=Readable.from([]);
@@ -115,6 +247,12 @@ test('chinese page and three.js are served',async()=>{
   assert.match(home.body,/文字麻将/);
   assert.match(home.body,/创建好友房/);
   assert.match(home.body,/申请胡牌/);
+  assert.match(home.body,/发表情/);
+  assert.match(home.body,/加入词库/);
+  assert.match(home.body,/准备、打牌、认可时都能发/);
+  const skin=await get('/skin.js');
+  assert.equal(skin.status,200);
+  assert.match(skin.body,/麻将|东/);
   assert.match(home.body,/three\.module\.js/);
   const three=await get('/three.module.js');
   assert.equal(three.status,200);

@@ -10,7 +10,7 @@
 <body>
 <div id="app">
   <header>
-    <div id="top"><h1>文字麻将</h1><span id="room"></span></div>
+    <div id="top"><h1>文字麻将</h1><button id="emote" type="button" hidden>发表情</button><span id="room"></span></div>
     <p id="clock"></p>
     <div id="board"></div>
     <p id="msg" role="status"></p>
@@ -27,7 +27,7 @@
       <button id="join" type="button">加入房间</button>
     </section>
     <p id="booting" hidden>正在回到牌桌…</p>
-    <div id="stage" hidden><canvas id="felt"></canvas></div>
+    <div id="stage" hidden><canvas id="felt"></canvas><div id="flys"></div></div>
   </div>
   <footer id="dock" hidden>
     <p id="status"></p>
@@ -40,9 +40,19 @@
       <button id="clear" type="button">清空句子</button>
       <input id="note" maxlength="40" placeholder="给朋友一句解释，不能另补字（选填）">
     </div>
+    <div id="lexicon">
+      <input id="word" maxlength="40" placeholder="加字进共享词库，下一局生效">
+      <button id="addWord" type="button">加入词库</button>
+    </div>
     <div id="tools">
       <button id="invite" type="button">复制邀请链接</button>
       <button id="home" type="button" hidden>再开一桌</button>
+    </div>
+    <div id="emoteBox" hidden>
+      <p id="emoteWho">先选一个对手</p>
+      <p id="emoteWhen">准备、打牌、认可时都能发。</p>
+      <div id="emoteTargets"></div>
+      <div id="emoteFaces"></div>
     </div>
   </footer>
 </div>

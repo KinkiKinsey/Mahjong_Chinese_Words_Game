@@ -1,23 +1,51 @@
 import http from 'node:http';
 import {pathToFileURL} from 'node:url';
 import {randomInt,randomBytes} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 
 const fileTypes={
  'index.html':'text/html; charset=utf-8',
  'ui.js':'text/javascript; charset=utf-8',
  'table.js':'text/javascript; charset=utf-8',
+ 'skin.js':'text/javascript; charset=utf-8',
  'style.css':'text/css; charset=utf-8',
  'three.module.js':'text/javascript; charset=utf-8'
 };
 const pages=Object.fromEntries(Object.keys(fileTypes).map(name=>[name,readFileSync(new URL(name,import.meta.url))]));
-const routes={'/':'index.html','/index.html':'index.html','/ui.js':'ui.js','/table.js':'table.js','/style.css':'style.css','/three.module.js':'three.module.js'};
+const routes={'/':'index.html','/index.html':'index.html','/ui.js':'ui.js','/table.js':'table.js','/skin.js':'skin.js','/style.css':'style.css','/three.module.js':'three.module.js'};
 const rooms=new Map();
-const glyphs=[...'我的猫今天不上班你的狗明天要上班他的鱼今天想回家她的鸟明天要搬家我的猫半夜去买菜你的狗每天都做饭他的鱼半夜想唱歌她的鸟今天去看海'.repeat(2)];
+const base=[...'我的猫今天不上班你的狗明天要上班他的鱼今天想回家她的鸟明天要搬家我的猫半夜去买菜你的狗每天都做饭他的鱼半夜想唱歌她的鸟今天去看海'];
+const extra=JSON.parse(readFileSync(new URL('./glyphs-extra.json',import.meta.url),'utf8'));
+if(!Array.isArray(extra)||extra.some(g=>typeof g!=='string'||[...g].length!==1))throw Error('词表有误');
+const builtin=new Set([...base,...extra]);
+const added=new Set();
+let lexiconFile=new URL('./lexicon.json',import.meta.url);
+function loadLexicon(){
+  added.clear();
+  try{
+    const data=JSON.parse(readFileSync(lexiconFile,'utf8'));
+    for(const g of data)if(typeof g==='string'&&[...g].length===1&&!builtin.has(g))added.add(g);
+  }catch{/* 还没有追加词库 */}
+}
+loadLexicon();
+export function useLexiconFile(file){lexiconFile=file;loadLexicon()}
+export function currentGlyphs(){const more=[...added];return [...base,...base,...extra,...extra,...more,...more]}
+export function addWords(text){
+  let fresh=0;
+  for(const g of [...String(text)]){
+    if(!/\p{L}/u.test(g)||builtin.has(g)||added.has(g))continue;
+    if(added.size>=2000)break;
+    added.add(g);fresh++;
+    if(fresh>=40)break;
+  }
+  writeFileSync(lexiconFile,JSON.stringify([...added]));
+  return fresh;
+}
 function need(ok,msg='操作已过期，请重试'){if(!ok)throw Error(msg)}
-function phase(r,value,seconds=0){r.phase=value;r.stage++;r.until=seconds?Date.now()+seconds*1000:0}
+function phase(r,value,seconds=0,bonus=0){r.phase=value;r.stage++;r.limit=seconds;r.bonus=bonus;r.until=seconds?Date.now()+seconds*1000:0}
+function rejectProposal(r){phase(r,'discard',40,30)}
 function start(r){
-  const deck=glyphs.map((_,i)=>i);
+  const tiles=currentGlyphs();r.tiles=tiles;const deck=tiles.map((_,i)=>i);
   for(let i=deck.length-1;i>0;i--){const j=randomInt(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}
   Object.assign(r,{round:r.round+1,active:r.round%4,deck,claim:false,river:[],count:0,proposal:null,result:'',hands:r.people.map(()=>deck.splice(-7))});
   r.people.forEach(p=>p.ready=false);phase(r,'take',15)
@@ -41,7 +69,7 @@ function discard(r,id){
 function tick(r){
   if(!r.until||Date.now()<r.until)return;
   if(r.phase==='take')take(r,false);
-  else if(r.phase==='vote')phase(r,'discard',10);
+  else if(r.phase==='vote')rejectProposal(r);
   else discard(r,r.claim?Math.min(...r.hands[r.active].filter(i=>i!==r.got)):r.got)
 }
 const botNames=['机器人甲','机器人乙','机器人丙'];
@@ -60,7 +88,7 @@ function botDiscard(r){
 function closeVote(r){
   const votes=Object.values(r.proposal.votes);
   if(votes.filter(Boolean).length>=2)end(r,r.active);
-  else if(votes.filter(v=>!v).length>=2)phase(r,'discard',10)
+  else if(votes.filter(v=>!v).length>=2)rejectProposal(r)
 }
 function stepBots(r){
   if(r.phase==='vote'){
@@ -80,7 +108,7 @@ function stepBots(r){
   if(r.phase==='take'){take(r,false);return true}
   if(r.phase==='compose'&&r.active===r.people.findIndex(p=>p.bot)){
     const ids=r.hands[r.active].slice();
-    r.proposal={sentence:ids.map(id=>glyphs[id]).join(''),note:'机器人排的一句，请你看看。',votes:{}};
+    r.proposal={sentence:ids.map(id=>r.tiles[id]).join(''),note:'机器人排的一句，请你看看。',votes:{}};
     phase(r,'vote',20);return true
   }
   if(r.phase==='compose'||r.phase==='discard'){botDiscard(r);return true}
@@ -100,7 +128,22 @@ function runBots(r){
     if(!stepBots(r))return
   }
 }
+const faces=new Set(['haha','jiuzhe','bufu','jile','shenle','wuyu','haopai','mogui','guile','kanwo','chouxiang','aile','chaofeng','guzhang','tanqi','wenhao','huole','chonga','xiaci','wenle']);
 function move(r,i,b){
+  if(b.op==='words'){
+    need(typeof b.text==='string'&&b.text.trim(),'请写入要加的字');
+    addWords(b.text);
+    return
+  }
+  if(b.op==='emote'){
+    const to=b.to;
+    need(Number.isInteger(to)&&to>=0&&to<r.people.length&&to!==i&&r.people[to],'请选择一位对手');
+    need(faces.has(b.face),'没有这个表情');
+    need(!r.people[i].emoteAt||Date.now()-r.people[i].emoteAt>=1200,'表情发得太快了');
+    r.people[i].emoteAt=Date.now();
+    r.emote={from:i,to,face:b.face,at:r.people[i].emoteAt};
+    return
+  }
   if(b.op==='bots'){
     need(r.phase==='lobby','已经开局');addBots(r);
     for(const p of r.people)if(p.bot)p.ready=true;
@@ -116,7 +159,7 @@ function move(r,i,b){
     const p=r.proposal;need(i!==r.active&&!(i in p.votes)&&typeof b.yes==='boolean');
     p.votes[i]=b.yes;const votes=Object.values(p.votes);
     if(votes.filter(Boolean).length>=2)end(r,r.active);
-    else if(votes.filter(v=>!v).length>=2)phase(r,'discard',10);
+    else if(votes.filter(v=>!v).length>=2)rejectProposal(r);
     return
   }
   need(i===r.active,'请等待自己的回合');
@@ -124,15 +167,23 @@ function move(r,i,b){
   if(['compose','discard'].includes(r.phase)&&b.op==='discard')return discard(r,b.tile);
   need(r.phase==='compose'&&b.op==='propose');
   need(Array.isArray(b.ids)&&b.ids.length===8&&new Set(b.ids).size===8&&b.ids.every(x=>r.hands[i].includes(x)),'请排好全部八张牌');
-  r.proposal={sentence:b.ids.map(x=>glyphs[x]).join(''),note:String(b.note||'').slice(0,40),votes:{}};phase(r,'vote',20)
+  r.proposal={sentence:b.ids.map(x=>r.tiles[x]).join(''),note:String(b.note||'').slice(0,40),votes:{}};phase(r,'vote',20)
+}
+function clockSeats(r){
+  if(['take','compose','discard'].includes(r.phase))return [r.active];
+  if(r.phase==='vote'&&r.proposal)return r.people.map((_,n)=>n).filter(n=>n!==r.active&&!(n in r.proposal.votes));
+  return []
 }
 function view(r,i){
  const p=r.proposal;
- return {code:r.code,seat:i,phase:r.phase,stage:r.stage,round:r.round,active:r.active,until:r.until,
- people:r.people.map(({name,ready,score,bot})=>({name,ready,score,bot:!!bot})),hand:(r.hands?.[i]||[]).map(id=>({id,g:glyphs[id]})),
+ const glyph=id=>r.tiles?.[id];
+ return {code:r.code,seat:i,phase:r.phase,stage:r.stage,round:r.round,active:r.active,until:r.until,limit:r.limit||0,
+ bonus:r.phase==='discard'?r.bonus||0:0,waiting:clockSeats(r),lexicon:added.size,
+ people:r.people.map(({name,ready,score,bot})=>({name,ready,score,bot:!!bot})),hand:(r.hands?.[i]||[]).map(id=>({id,g:glyph(id)})),
  counts:(r.hands||[]).map(h=>h.length),
- river:r.river?.map(id=>glyphs[id])||[],remaining:r.deck?.length??0,blocked:i===r.active&&r.claim?r.got:null,
+ river:r.river?.map(glyph)||[],remaining:r.deck?.length??0,blocked:i===r.active&&r.claim?r.got:null,
  sentence:p?.sentence,note:p?.note,voted:p?i in p.votes:false,result:r.result,
+ emote:r.emote&&Date.now()-r.emote.at<8000?r.emote:null,
  tally:p&&r.phase!=='vote'?Object.values(p.votes).filter(Boolean).length+' 票认可 / '+Object.values(p.votes).length+' 票已投':''
  }
 }
@@ -172,6 +223,7 @@ export async function handle(req,res){
   }
   need(i>=0,'请先加入房间');r.last=Date.now();tick(r);
   if(b.op==='solo'){addBots(r);r.people.forEach(p=>p.ready=true);start(r)}
+  else if(b.op==='emote'||b.op==='words')move(r,i,b);
   else if(b.op&&!['create','join'].includes(b.op)){need(b.stage===r.stage);move(r,i,b)}
   runBots(r);
   send(200,view(r,i))

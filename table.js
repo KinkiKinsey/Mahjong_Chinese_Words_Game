@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {avatarCanvas} from './skin.js';
 
 const SEAT_R = 3.05;
 const SEATS = [
@@ -37,18 +38,21 @@ function rackSlots(rel, n) {
 
 function wallSlots(count) {
   const slots = [];
-  const base = Math.floor(count / 4);
-  const extra = count % 4;
+  const columns = 8;
+  const levels = 2;
+  const shown = Math.min(count, columns * levels * 4);
+  const base = Math.floor(shown / 4);
+  const extra = shown % 4;
   const inset = 1.95;
   for (let side = 0; side < 4; side++) {
     const n = base + (side < extra ? 1 : 0);
     if (!n) continue;
-    const columns = Math.ceil(n / 2);
-    const gap = Math.min(0.3, 3.5 / columns);
+    const cols = Math.ceil(n / levels);
+    const gap = Math.min(0.32, 3.4 / Math.max(1, cols));
     for (let i = 0; i < n; i++) {
-      const col = Math.floor(i / 2);
-      const level = i % 2;
-      const along = (col - (columns - 1) / 2) * gap;
+      const col = Math.floor(i / levels);
+      const level = i % levels;
+      const along = (col - (cols - 1) / 2) * gap;
       const y = 0.07 + level * 0.12;
       const pos = new THREE.Vector3();
       if (side === 0) pos.set(along, y, inset);
@@ -89,14 +93,15 @@ function sentenceSlots(n) {
 }
 
 export function createTable(canvas, hooks) {
-  const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false, powerPreference: 'high-performance'});
+  const phone = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
+  const renderer = new THREE.WebGLRenderer({canvas, antialias: !phone, alpha: false, powerPreference: 'high-performance'});
   renderer.setClearColor(0x102e27, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  renderer.shadowMap.type = phone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x102e27);
@@ -106,7 +111,7 @@ export function createTable(canvas, hooks) {
   const sun = new THREE.DirectionalLight(0xfff1d4, 1.15);
   sun.position.set(3.2, 11, 5.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(phone ? 512 : 1024, phone ? 512 : 1024);
   sun.shadow.camera.near = 2;
   sun.shadow.camera.far = 26;
   sun.shadow.camera.left = -7;
@@ -215,7 +220,10 @@ export function createTable(canvas, hooks) {
     canDraw: false,
     canClaim: false,
     lastClack: 0,
-    audio: null
+    audio: null,
+    dirty: true,
+    moving: true,
+    phone
   };
 
   function myTurn() {
@@ -281,6 +289,21 @@ export function createTable(canvas, hooks) {
     const outward = rel === 0 ? 0.95 : 0.82;
     const y = rel === 0 ? 0.55 : 1.02;
     sprite.position.set(seat.x + seat.out.x * outward, y, seat.z + seat.out.z * outward);
+    scene.add(sprite);
+    labels.push(sprite);
+  }
+
+  function addAvatar(seat, rel) {
+    const tex = new THREE.CanvasTexture(avatarCanvas(seat));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false}));
+    sprite.scale.set(0.52, 0.66, 1);
+    const place = SEATS[rel];
+    const tangent = new THREE.Vector3(place.out.z, 0, -place.out.x);
+    const outward = rel === 0 ? 0.95 : 0.82;
+    const y = rel === 0 ? 0.78 : 1.22;
+    sprite.position.set(place.x + place.out.x * outward + tangent.x * 0.78, y, place.z + place.out.z * outward + tangent.z * 0.78);
     scene.add(sprite);
     labels.push(sprite);
   }
@@ -423,13 +446,24 @@ export function createTable(canvas, hooks) {
     }
 
     cushions.forEach(cushion => cushion.material.color.set(0x1c5340));
-    clearLabels();
-    for (let seat = 0; seat < 4; seat++) {
+    const labelKey = state.people.map((person, seat) => {
       const rel = (seat - state.seat + 4) % 4;
-      const person = state.people[seat];
       const text = person ? person.name + (seat === state.seat ? '（我）' : '') : '空位';
-      addLabel(text, rel, live && seat === state.active);
+      return rel + text + (live && seat === state.active ? '1' : '0');
+    }).join('|');
+    if (labelKey !== api.labelKey) {
+      clearLabels();
+      for (let seat = 0; seat < 4; seat++) {
+        const rel = (seat - state.seat + 4) % 4;
+        const person = state.people[seat];
+        const text = person ? person.name + (seat === state.seat ? '（我）' : '') : '空位';
+        addLabel(text, rel, live && seat === state.active);
+        if (person) addAvatar(seat, rel);
+      }
+      api.labelKey = labelKey;
     }
+    api.dirty = true;
+    api.moving = true;
 
     if (opening) clack(true);
     if (!quiet && showSentence && !(prev && prev.sentence)) clack(false);
@@ -446,7 +480,8 @@ export function createTable(canvas, hooks) {
     const parent = canvas.parentElement;
     const width = Math.max(1, parent.clientWidth);
     const height = Math.max(1, parent.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, api.phone ? 1.5 : 2));
+    api.dirty = true;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     if (camera.aspect < 0.75) {
@@ -585,24 +620,41 @@ export function createTable(canvas, hooks) {
   observer.observe(canvas.parentElement);
   resize();
 
-  function frame() {
+  let lastFrame = performance.now();
+  function frame(now) {
     api.loop = requestAnimationFrame(frame);
-    let landed = false;
-    for (const mesh of meshes.values()) {
-      if (mesh.userData.lock) continue;
-      mesh.position.lerp(mesh.userData.target, 0.22);
-      if (mesh.userData.flying && mesh.position.distanceTo(mesh.userData.target) < 0.05) {
-        mesh.userData.flying = false;
-        mesh.position.copy(mesh.userData.target);
-        if (!mesh.userData.silent) landed = true;
+    now = now || performance.now();
+    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (api.moving || api.dragging) {
+      const glide = 1 - Math.exp(-14 * dt);
+      let landed = false;
+      let still = false;
+      for (const mesh of meshes.values()) {
+        if (mesh.userData.lock) {
+          still = true;
+          continue;
+        }
+        if (mesh.position.distanceToSquared(mesh.userData.target) > 0.00004) {
+          mesh.position.lerp(mesh.userData.target, glide);
+          still = true;
+          if (mesh.userData.flying && mesh.position.distanceToSquared(mesh.userData.target) < 0.0025) {
+            mesh.userData.flying = false;
+            mesh.position.copy(mesh.userData.target);
+            if (!mesh.userData.silent) landed = true;
+          }
+        }
       }
+      if (landed) clack(false);
+      api.moving = still;
     }
-    if (landed) clack(false);
-    wallMat.emissiveIntensity = api.canDraw ? 0.12 + Math.sin(performance.now() / 220) * 0.1 : 0;
+    if (!api.moving && !api.dragging && !api.canDraw && !api.canClaim && !api.dirty) return;
+    wallMat.emissiveIntensity = api.canDraw ? 0.12 + Math.sin(now / 220) * 0.1 : 0;
     if (api.claimMesh?.userData.ownMat) {
-      api.claimMesh.userData.ownMat.emissiveIntensity = api.canClaim ? 0.18 + Math.sin(performance.now() / 160) * 0.22 : 0.04;
+      api.claimMesh.userData.ownMat.emissiveIntensity = api.canClaim ? 0.18 + Math.sin(now / 160) * 0.22 : 0.04;
     }
     renderer.render(scene, camera);
+    api.dirty = false;
   }
   frame();
 
