@@ -6,8 +6,18 @@
  let ctx, phase = 'lobby', meld = false, island = '', request = 0, atTable = false, unlocked = false;
  const musicEl = new Audio();
  musicEl.loop = true;
- musicEl.preload = 'none';
+ musicEl.preload = 'auto';
  musicEl.volume = 0.22;
+ musicEl.playsInline = true;
+ musicEl.setAttribute('playsinline', '');
+ musicEl.setAttribute('webkit-playsinline', '');
+ musicEl.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;opacity:0;pointer-events:none';
+ document.body.appendChild(musicEl);
+ if (navigator.audioSession) navigator.audioSession.type = 'playback';
+ if (!muted) {
+  musicEl.src = '/audio/login.wav';
+  musicEl.dataset.key = 'login';
+ }
  const cache = new Map();
  function buffer(key) {
   if (!cache.has(key)) cache.set(key, fetch('/audio/' + key + '.wav').then(response => {
@@ -55,8 +65,12 @@
    musicEl.src = '/audio/' + key + '.wav';
    musicEl.dataset.key = key;
   }
-  musicEl.play().catch(() => {});
+  const started = musicEl.play();
+  if (started) started.catch(() => {});
  }
+ musicEl.addEventListener('canplay', () => {
+  if (unlocked && !muted && musicEl.paused) musicEl.play().catch(() => {});
+ });
  async function effect(key) {
   if (muted || !ctx || ctx.state !== 'running' || document.hidden) return;
   try {
@@ -66,13 +80,15 @@
  }
  function gesture() {
   unlocked = true;
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  music();
   try {
    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
    if (ctx.state !== 'running') ctx.resume().catch(() => {});
   } catch {}
-  music();
  }
  document.addEventListener('pointerdown', gesture, {passive: true});
+ document.addEventListener('touchend', gesture, {passive: true});
  document.addEventListener('keydown', gesture);
  document.addEventListener('visibilitychange', () => {
   if (document.hidden || !ctx) { music(); return; }

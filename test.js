@@ -43,7 +43,7 @@ test('four private sessions play four rounds',async ()=>{
    const author=(round+1)%4;
    s=await req(author,'claim');assert(s.hand.some(x=>x.id===tile.id));
    assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,currentGlyphs().length);
-   await req(author,'discard',{tile:tile.id},false);
+   assert.equal(s.blocked,null);
    const other=await req(round);assert.equal(other.hand.length,7);assert.equal(other.blocked,null);assert(!('hands' in other));
    assert.equal(other.hand.some(x=>x.id===tile.id),false);
    assert.equal(other.counts[author],8);
@@ -305,6 +305,11 @@ test('a deleted word stays this round and leaves unless someone takes it',async(
  await req(0,'discard',{tile:kept.id,drop:true});
  const claimed=await req(1,'claim');
  assert.equal(claimed.hand.some(item=>item.g===kept.g),true);
+ assert.equal(claimed.blocked,null);
+ const taken=claimed.hand.find(item=>item.g===kept.g);
+ const returned=await req(1,'discard',{tile:taken.id});
+ assert.equal(returned.hand.length,7);
+ assert.equal(returned.river.at(-1),kept.g);
  assert.equal(claimed.gone.includes(kept.g),false);
  assert.equal(currentGlyphs().includes(kept.g),true);
  const before=currentGlyphs().length;

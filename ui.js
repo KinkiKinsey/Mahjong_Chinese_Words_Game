@@ -45,7 +45,7 @@ const islandBrief = {
     ['play', '玩法', '摸一张，打一张。手里先是 7 张。'],
     ['win', '怎么赢', '八个字排成一句，两个人点认可，+1 分。'],
     ['lose', '怎么输', '两个人不认可，这句不算，继续打。'],
-    ['spec', '特别', '一共三局。刚拿到的字，不能马上打回去。']
+    ['spec', '特别', '一共三局。刚拿到的字，也可以马上打出去。']
   ],
   volcano: [
     ['play', '玩法', '摸打和普通牌一样。四个人都打过一张，熔岩 +1。'],
@@ -96,6 +96,93 @@ function fillBrief(node, source) {
     line.append(mark, document.createTextNode(text));
     node.append(line);
   }
+}
+const scoreCard = {
+  plain: [['win', '+1', '胡牌']],
+  volcano: [['win', '+1', '胡牌'], ['lose', '0', '牌不够补，这一局不算']],
+  lie: [['win', '+3', '句子是真的'], ['lose', '−1', '质疑错的人，每人'], ['win', '+1', '幻影没人质疑'], ['lose', '−2', '幻影被抓住，作者'], ['win', '+1', '抓对的人，每人']],
+  night: [['win', '+3', '猜对不到两个人，作者'], ['lose', '−1', '这时其他人'], ['lose', '−3', '两个人猜对，作者'], ['win', '+1', '这时其他人']],
+  swap: [['win', '+1', '胡牌']]
+};
+function routeStops(route) {
+  const stops = [];
+  (route || []).forEach((id, index) => {
+    const last = stops.at(-1);
+    if (last && last.id === id) last.to = index + 1;
+    else stops.push({id, from: index + 1, to: index + 1});
+  });
+  return stops;
+}
+function paintLedger(s) {
+  const button = el('ledger');
+  const box = el('ledgerBox');
+  if (!button || !box) return;
+  const tour = s?.mode === 'tour';
+  button.hidden = !tour;
+  if (!tour) {
+    box.hidden = true;
+    button.setAttribute('aria-pressed', 'false');
+    return;
+  }
+  button.setAttribute('aria-pressed', box.hidden ? 'false' : 'true');
+  if (box.hidden) return;
+  const scores = (s.people || []).map(person => person.score);
+  const key = [s.phase, s.round, s.island, (s.route || []).join(','), scores.join(',')].join('|');
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren();
+  const title = document.createElement('h3');
+  title.textContent = '记分板';
+  const now = document.createElement('p');
+  now.className = 'leg-now';
+  const round = s.round || 0;
+  now.textContent = round ? '第 ' + round + ' / ' + (s.rounds || 10) + ' 局 · ' + (s.islandName || '五岛') : '还没开局 · 一共十局';
+  box.append(title, now);
+  if (scores.some(score => score != null)) {
+    const who = document.createElement('div');
+    who.className = 'who';
+    s.people.forEach(person => {
+      if (!person || person.score == null) return;
+      const chip = document.createElement('span');
+      chip.textContent = person.name + '  ' + person.score + ' 分';
+      who.append(chip);
+    });
+    box.append(who);
+  } else if (s.night) {
+    const hidden = document.createElement('p');
+    hidden.className = 'leg-now';
+    hidden.textContent = '暗夜这一局，分数先藏着。';
+    box.append(hidden);
+  }
+  const stops = routeStops(s.route);
+  const list = document.createElement('div');
+  list.className = 'stops';
+  const shown = stops.length ? stops : ['plain', 'volcano', 'lie', 'night', 'swap'].map(id => ({id, from: 0, to: 0}));
+  for (const stop of shown) {
+    const card = document.createElement('article');
+    if (round && round >= stop.from && round <= stop.to) card.className = 'now';
+    const head = document.createElement('b');
+    const name = isleName[stop.id] || stop.id;
+    head.textContent = name;
+    if (stop.from) {
+      const span = document.createElement('small');
+      span.textContent = stop.from === stop.to ? '  第' + stop.from + '局' : '  第' + stop.from + '–' + stop.to + '局';
+      head.append(span);
+    }
+    const pts = document.createElement('div');
+    pts.className = 'pts';
+    for (const [kind, mark, text] of scoreCard[stop.id] || []) {
+      const line = document.createElement('span');
+      const num = document.createElement('i');
+      num.className = kind;
+      num.textContent = mark;
+      line.append(num, document.createTextNode(text));
+      pts.append(line);
+    }
+    card.append(head, pts);
+    list.append(card);
+  }
+  box.append(list);
 }
 const powers = {
   trade: {name: '对调', kid: '和一位朋友各换一张。', steps: '点一位对手的头像，再点「确认交换」。你们各随机换走一张，手里还是 7 张。'},
@@ -266,11 +353,6 @@ function ensureTable() {
           paint();
           return;
         }
-        if (id === state.blocked) {
-          say('刚拿到的字不能原样打回去');
-          paint();
-          return;
-        }
         selected = id;
         pendingDiscard = id;
         paint();
@@ -428,14 +510,7 @@ function paint() {
       actions.append(button('打出「' + glyph + '」', () => act('discard', {tile: pendingDiscard})));
       actions.append(button('取消', () => { pendingDiscard = null; paint(); }, false, 'quiet'));
     } else if (canDrop && picked) {
-      const blocked = picked.id === s.blocked;
-      actions.append(button(blocked ? '刚拿的不能打出' : '打出「' + picked.g + '」', () => {
-        if (blocked) {
-          say('刚拿到的字不能原样打回去');
-          return;
-        }
-        act('discard', {tile: picked.id});
-      }, blocked));
+      actions.append(button('打出「' + picked.g + '」', () => act('discard', {tile: picked.id})));
     }
   }
   const outcome = s.phase === 'ended' || s.phase === 'finished';
@@ -472,6 +547,7 @@ function paint() {
   paintRack();
   paintDeploy();
   paintCoverNotice();
+  paintLedger(s);
   ensureTable();
   table?.setMood?.(look);
   table?.sync(s, {order, selected, pending: pendingDiscard, fresh: freshTile, pair});
@@ -891,7 +967,7 @@ function paintRack() {
     const blank = tile.phantom && !tile.mask;
     const node = document.createElement('button');
     node.type = 'button';
-    node.className = 'tile' + (pair.includes(id) ? ' drop' : '') + (selected === id || pair.includes(id) ? ' up' : '') + (id === state.blocked ? ' locked' : '') + (tile.phantom ? ' phantom' + (tile.mask ? '' : ' blank') : '');
+    node.className = 'tile' + (pair.includes(id) ? ' drop' : '') + (selected === id || pair.includes(id) ? ' up' : '') + (tile.phantom ? ' phantom' + (tile.mask ? '' : ' blank') : '');
     node.dataset.id = String(id);
     node.dataset.glyph = tile.phantom ? (tile.mask || '') : tile.g;
     node.setAttribute('aria-pressed', selected === id ? 'true' : 'false');
@@ -1362,6 +1438,13 @@ el('help').onclick = () => {
 el('hold').onclick = () => {
   if (state?.phase === 'lobby' && state.launchAt) act('hold');
 };
+el('ledger').onclick = () => {
+  const box = el('ledgerBox');
+  if (!box || el('ledger').hidden) return;
+  box.hidden = !box.hidden;
+  box.dataset.key = '';
+  if (state) paintLedger(state);
+};
 el('helpClose').onclick = () => {
   el('helpSheet').close();
   helpFocus?.focus?.();
@@ -1469,6 +1552,11 @@ document.addEventListener('pointerdown', event => {
   pokeAudio();
   const menu = el('poke');
   if (!menu.hidden && !menu.contains(event.target)) menu.hidden = true;
+  const ledger = el('ledgerBox');
+  if (ledger && !ledger.hidden && !event.target.closest('#ledger, #ledgerBox')) {
+    ledger.hidden = true;
+    el('ledger').setAttribute('aria-pressed', 'false');
+  }
   if (table?.zoomed?.() && !event.target.closest('#maskSheet, #felt')) table.clearZoom();
 }, {passive: true});
 document.addEventListener('keydown', event => {
@@ -1488,6 +1576,7 @@ document.addEventListener('keydown', event => {
     el('poke').hidden = true;
     el('emoteBox').hidden = true;
     table?.clearZoom?.();
+    if (el('ledgerBox')) el('ledgerBox').hidden = true;
     if (el('helpSheet').open) el('helpClose').click();
     selected = null;
     pendingDiscard = null;

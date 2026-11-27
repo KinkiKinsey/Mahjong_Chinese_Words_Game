@@ -951,7 +951,8 @@ export function createTable(canvas, hooks) {
   }
 
   function placeBackdrop() {
-    const key = moods[api.mood] ? api.mood : 'plain';
+    if (!api.mood) return;
+    const key = api.mood;
     const tex = backdropTex.get(key);
     const phone = viewKind() === 'phone';
     if (!phone) {

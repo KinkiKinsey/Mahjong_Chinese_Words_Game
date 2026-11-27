@@ -184,7 +184,7 @@ function callMeld(r,kind){
   phase(r,'vote',20)
 }
 function discard(r,id){
-  const hand=r.hands[r.active];need(hand.includes(id)&&!(r.claim&&id===r.got),'请选择其他可打出的牌');
+  const hand=r.hands[r.active];need(hand.includes(id),'请选择其他可打出的牌');
   need(!(r.phantom?.has(id)&&!r.masks?.[id]),'先给这张幻影牌写一个伪装字');
   hand.splice(hand.indexOf(id),1);r.river.push(id);r.proposal=null;
   const face=r.phantom?.has(id)&&r.masks?.[id]?r.masks[id]:r.tiles[id];
@@ -199,7 +199,8 @@ function tick(r){
   if(r.phase==='take')take(r,false);
   else if(r.phase==='vote')rejectProposal(r);
   else {
-    const id=r.claim?Math.min(...r.hands[r.active].filter(i=>i!==r.got)):r.got;
+    const hand=r.hands[r.active];
+    const id=hand.includes(r.got)?r.got:hand[0];
     if(r.phantom?.has(id)&&!r.masks?.[id])r.masks[id]='伪';
     discard(r,id)
   }
@@ -215,10 +216,9 @@ function addBots(r){
   }
 }
 function botDiscard(r){
-  const hand=r.hands[r.active],blocked=r.claim?r.got:null;
+  const hand=r.hands[r.active];
   for(const id of hand)if(r.phantom?.has(id)&&!r.masks?.[id])r.masks[id]='伪';
-  const id=hand.includes(r.got)&&r.got!==blocked?r.got:hand.find(x=>x!==blocked);
-  discard(r,id)
+  discard(r,hand.includes(r.got)?r.got:hand[0])
 }
 function sentenceOf(r,ids){
   need(ids.every(id=>!r.phantom?.has(id)||r.masks[id]),'先给幻影牌写一个伪装字');
@@ -369,7 +369,7 @@ function move(r,i,b){
     if(b.drop){
       const hand=r.hands[r.active];
       const g=r.tiles?.[b.tile];
-      if(hand.includes(b.tile)&&g&&!gone.has(g)&&!(r.claim&&b.tile===r.got))dropWords([g]);
+      if(hand.includes(b.tile)&&g&&!gone.has(g))dropWords([g]);
     }
     return discard(r,b.tile);
   }
@@ -401,7 +401,7 @@ function view(r,i){
    return phantom?{id,g:mask||'',phantom:true,mask,real}:{id,g:real}
  }),
  counts:(r.hands||[]).map(h=>h.length),
- river:r.river?.map(id=>shownRiver(r,id))||[],remaining:r.deck?.length??0,blocked:i===r.active&&r.claim?r.got:null,
+ river:r.river?.map(id=>shownRiver(r,id))||[],remaining:r.deck?.length??0,blocked:null,
  sentence:p?.sentence,note:p?.note,meld:p?.meld||'',voted:p?i in (p.guesses||p.votes):false,result:r.result,
  meldOff:r.phase==='take'&&r.skipMeld!=null&&r.skipMeld===r.river.at(-1),
  emote:r.emote&&Date.now()-r.emote.at<8000?{id:r.emote.id,from:r.emote.from,to:r.emote.to,face:r.emote.face,at:r.emote.at}:null,
