@@ -323,18 +323,20 @@ function move(r,i,b){
     need(r.phase==='lobby','已经开局');
     need(r.people.length===4&&r.people.every(p=>p.bot||(p.role&&p.ready)),'等人选角并准备');
     r.launchAt=Date.now()+3000;
+    r.held=false;
     return
   }
   if(b.op==='hold'){
-    need(i===0,'只有房主可以取消');
     need(r.phase==='lobby','已经开局');
     r.launchAt=0;
+    r.held=true;
     return
   }
   if(b.op==='start'){
     need(i===0,'只有房主可以开始');
     need(r.phase==='lobby','已经开局');
     need(r.people.length===4&&r.people.every(p=>p.bot||(p.role&&p.ready)),'等人选角并准备');
+    if(r.held){r.held=false;r.launchAt=0;return}
     r.launchAt=0;
     start(r);
     return

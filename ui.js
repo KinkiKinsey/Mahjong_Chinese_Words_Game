@@ -40,13 +40,63 @@ const roles = [
   {id: 'yinlv', name: '银律', job: '鼓手', line: '他能让时间停一拍。听完明晚的演出录音，他数了三遍，掌声里只剩三个人。'}
 ];
 const letter = '巡演前夜，一封烫金船票送到四人手中。背面只有一句话：「明晚的奏乐，你们少了一个人。」落款是四个人自己的笔迹。为了找回那个会消失的队友，他们登上五岛。这里每一桌麻将，都会拼出一段尚未发生的记忆。';
-const islandScore = {
-  plain: '平凡岛和普通一局一样。摸一张，打一张。八个字排成一句，两个人点认可，你得 1 分。',
-  volcano: '四个人都打出一张，熔岩加 1 格。到第 4 格，每个人烧掉自己的一张牌，再补一张新的。你看得到烧掉的字和补进的字。牌不够补，这一局不算。胡牌得 1 分。',
-  lie: '紫边只有你看得到。点那张牌，真字已经印着，你写一个假字并确认。确认以后不能改。别人只看见上面的假字。打出之前必须确认。',
-  night: '三个人都叫匿名，每走一步位置就换，不能发表情。句子通过以后，在打乱的名字里猜作者。两个人猜对，作者扣 3 分，并打一个紫色的叉。不够两个人，作者得 3 分，打一个勾。',
-  swap: '开局弹出三张封面一样的塔罗，必须抽一张。翻开才知道是对调、重铸还是盲换。手里还是 7 张。胡牌得 1 分。'
+const islandBrief = {
+  plain: [
+    ['play', '玩法', '摸一张，打一张。手里先是 7 张。'],
+    ['win', '怎么赢', '八个字排成一句，两个人点认可，+1 分。'],
+    ['lose', '怎么输', '两个人不认可，这句不算，继续打。'],
+    ['spec', '特别', '一共三局。刚拿到的字，不能马上打回去。']
+  ],
+  volcano: [
+    ['play', '玩法', '摸打和普通牌一样。四个人都打过一张，熔岩 +1。'],
+    ['win', '怎么赢', '胡牌 +1。熔岩到 4，每人烧掉一张，再补一张。'],
+    ['lose', '怎么输', '牌不够补，这一局不算，谁都不加分。'],
+    ['spec', '特别', '你看得到自己烧掉的字，和补进来的字。']
+  ],
+  lie: [
+    ['play', '玩法', '紫边是幻影。双击它会放大，点外面缩回去。写一个假字，确认后不能改。'],
+    ['win', '怎么赢', '句子是真的，胡牌 +3。没人质疑的幻影，胡牌 +1。'],
+    ['lose', '怎么输', '幻影被抓住，作者 -2。抓对的人，每人 +1。'],
+    ['spec', '特别', '先认可句子，再秘密选质疑或放行。']
+  ],
+  night: [
+    ['play', '玩法', '名字藏起来。每走一步座位就换。不能发表情。'],
+    ['win', '怎么赢', '猜对作者的人不到两个，作者 +3，其他人 -1。'],
+    ['lose', '怎么输', '两个人猜对，作者 -3，其他人 +1。'],
+    ['spec', '特别', '猜对打勾。没猜对，打一个紫色的叉。']
+  ],
+  swap: [
+    ['play', '玩法', '轮到你，三张塔罗必须抽一张。对调、重铸，或盲换。'],
+    ['win', '怎么赢', '胡牌 +1。手里还是 7 张。'],
+    ['lose', '怎么输', '句子不被认可，就继续打，不得分。'],
+    ['spec', '特别', '红框的两张会被丢掉。盲换会请别人盖一张。']
+  ],
+  tour: [
+    ['play', '玩法', '从平凡岛开始。后面每座岛打两局，一共十局。'],
+    ['win', '怎么赢', '每一局按那座岛自己的办法加分。'],
+    ['lose', '怎么输', '扣分也跟着那座岛。换岛以后规则一起换。'],
+    ['spec', '特别', '平凡 +1，火山 +1，谎言看真假，暗夜看猜人，置换 +1。']
+  ]
 };
+function briefKey(source) {
+  if (source?.phase && source.phase !== 'lobby' && source.island) return source.island;
+  if (source?.mode === 'tour') return 'tour';
+  return source?.isle || 'plain';
+}
+function fillBrief(node, source) {
+  if (!node) return;
+  const rows = islandBrief[briefKey(source)] || islandBrief.plain;
+  node.replaceChildren();
+  node.classList.add('brief');
+  for (const [kind, label, text] of rows) {
+    const line = document.createElement('p');
+    const mark = document.createElement('b');
+    mark.className = kind;
+    mark.textContent = label;
+    line.append(mark, document.createTextNode(text));
+    node.append(line);
+  }
+}
 const powers = {
   trade: {name: '对调', kid: '和一位朋友各换一张。', steps: '点一位对手的头像，再点「确认交换」。你们各随机换走一张，手里还是 7 张。'},
   recast: {name: '重铸', kid: '丢掉两张，再摸两张。', steps: '点自己的两张牌，它们会亮起来。再点「重铸这两张」。旧的离开，牌墙补两张新的。'},
@@ -187,6 +237,13 @@ function ensureTable() {
           return;
         }
         act('claim');
+      },
+      onZoom(id) {
+        const tile = state?.hand.find(item => item.id === id);
+        if (tile?.phantom && !tile.mask) openMask(tile);
+      },
+      onZoomOut() {
+        if (el('maskSheet')?.open) el('maskSheet').close();
       },
       onSelect(id) {
         const tile = state?.hand.find(item => item.id === id);
@@ -399,7 +456,7 @@ function paint() {
   el('home').hidden = false;
   const livePlay = !['lobby', 'ended', 'finished'].includes(s.phase);
   el('app').classList.toggle('live', livePlay);
-  if (el('playNote')) el('playNote').textContent = islandScore[look] || '';
+  fillBrief(el('playNote'), s);
   const sound = el('soundToggle');
   if (sound) {
     if (livePlay) el('rail').insertBefore(sound, el('emote'));
@@ -608,7 +665,9 @@ function fieldMark() {
   kicker.textContent = '本场';
   const name = document.createElement('b');
   name.textContent = modeLabel(chosen);
-  node.append(kicker, name);
+  const brief = document.createElement('div');
+  fillBrief(brief, chosen.mode === 'tour' ? {mode: 'tour', phase: 'lobby'} : {mode: 'isle', isle: chosen.isle || 'plain', phase: 'lobby'});
+  node.append(kicker, name, brief);
   return node;
 }
 
@@ -706,8 +765,6 @@ function paintDeploy() {
   const n = Math.max(1, Math.ceil(left / 1000));
   node.querySelector('b').textContent = String(Math.min(3, n));
   node.querySelector('small').textContent = modeLabel(state);
-  const hint = node.querySelector('span');
-  hint.textContent = state.host ? 'B 取消' : '即将入场';
   if (state.host && left <= 0 && !launchSent) {
     launchSent = true;
     act('start');
@@ -1299,8 +1356,11 @@ el('rules').onclick = () => el('help').click();
 el('help').onclick = () => {
   helpFocus = document.activeElement;
   el('helpNow').textContent = state ? (coachHint(state) || '摸一张，点一张，再打出。') : '填写称呼，点开始，或创建好友房。';
-  el('helpScore').textContent = islandScore[state?.island] || '经典就是平凡岛。每局胡牌得 1 分，共三局。五岛排位共十局。';
+  fillBrief(el('helpScore'), state || {mode: 'isle', isle: 'plain', phase: 'lobby'});
   el('helpSheet').showModal();
+};
+el('hold').onclick = () => {
+  if (state?.phase === 'lobby' && state.launchAt) act('hold');
 };
 el('helpClose').onclick = () => {
   el('helpSheet').close();
@@ -1315,6 +1375,7 @@ function openMask(tile) {
   el('maskReal').textContent = tile.real || '';
   el('maskFake').value = '';
   el('maskSheet').showModal();
+  el('maskSheet').dataset.opened = String(performance.now());
   el('maskFake').focus();
 }
 el('maskOk').onclick = () => {
@@ -1328,6 +1389,12 @@ el('maskOk').onclick = () => {
   act('mask', {id, glyph});
 };
 el('maskCancel').onclick = () => el('maskSheet').close();
+el('maskSheet').addEventListener('click', event => {
+  if (event.target !== el('maskSheet')) return;
+  if (performance.now() - Number(el('maskSheet').dataset.opened || 0) < 450) return;
+  el('maskSheet').close();
+  table?.clearZoom?.();
+});
 el('emote').onclick = () => {
   if (state?.night) {
     say('暗夜岛不能发表情');
@@ -1402,6 +1469,7 @@ document.addEventListener('pointerdown', event => {
   pokeAudio();
   const menu = el('poke');
   if (!menu.hidden && !menu.contains(event.target)) menu.hidden = true;
+  if (table?.zoomed?.() && !event.target.closest('#maskSheet, #felt')) table.clearZoom();
 }, {passive: true});
 document.addEventListener('keydown', event => {
   if (event.target.matches('input, textarea')) return;
@@ -1419,6 +1487,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     el('poke').hidden = true;
     el('emoteBox').hidden = true;
+    table?.clearZoom?.();
     if (el('helpSheet').open) el('helpClose').click();
     selected = null;
     pendingDiscard = null;

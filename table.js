@@ -799,8 +799,21 @@ export function createTable(canvas, hooks) {
       mesh.userData.shown = record.shown || mesh.userData.shown || '';
       mesh.userData.claim = Boolean(record.claim);
       mesh.userData.lock = false;
-      mesh.quaternion.copy(record.quat);
-      mesh.scale.setScalar(record.scale || 1);
+      mesh.userData.phantom = !!record.phantom;
+      const zooming = api.zoomId != null && record.key === 'mine:' + api.zoomId;
+      const normal = record.scale || 1;
+      if (zooming) {
+        const phone = viewKind() === 'phone';
+        mesh.userData.target.set(0, phone ? 1.55 : 1.38, phone ? 2.2 : 1.68);
+        mesh.quaternion.copy(rackQuat(new THREE.Vector3(0, 0, 1)));
+        mesh.userData.popScale = phone ? 2.35 : 2.2;
+        mesh.renderOrder = 8;
+      } else {
+        mesh.quaternion.copy(record.quat);
+        if (mesh.renderOrder === 8) mesh.renderOrder = 0;
+        if (mesh.userData.popScale) mesh.userData.popScale = normal;
+        else mesh.scale.setScalar(normal);
+      }
       if (record.key.startsWith('mine:')) markDrop(mesh, !!record.drop);
       if (born && record.tarot) {
         mesh.userData.popScale = record.scale || 1;
@@ -858,6 +871,7 @@ export function createTable(canvas, hooks) {
     if (state.verdict) showStamp(state.verdict);
     else api.stampKey = '';
     setMood(state.island || 'plain');
+    if (api.zoomId != null && !keep.has('mine:' + api.zoomId)) api.zoomId = null;
     frameCamera();
     api.dirty = true;
     api.moving = true;
@@ -913,8 +927,7 @@ export function createTable(canvas, hooks) {
     const sky = environment?.sky;
     const phoneLayout = viewKind() === 'phone';
     if (!sky) {
-      backdrop.position.set(0, 3.6, -9.5);
-      backdrop.scale.set(phoneLayout ? 1.15 : 1.35, 1.15, 1);
+      placeBackdrop();
       return;
     }
     const spec = skylineBox[api.builtIsland] || skylineBox.plain;
@@ -934,9 +947,33 @@ export function createTable(canvas, hooks) {
     const s = lo;
     sky.scale.setScalar(s);
     sky.position.copy(skyPivot).multiplyScalar(1 - s);
-    const far = skyPoint(0, spec.top * 0.45, spec.far, s);
-    backdrop.position.set(0, Math.max(2.4, far.y * 0.55), far.z - 1.7);
-    backdrop.scale.set(phoneLayout ? 1.2 : 1.2 + Math.max(0, camera.aspect - 1) * 0.9, phoneLayout ? 1.3 : 1.08, 1);
+    placeBackdrop();
+  }
+
+  function placeBackdrop() {
+    const key = moods[api.mood] ? api.mood : 'plain';
+    const tex = backdropTex.get(key);
+    const phone = viewKind() === 'phone';
+    if (!phone) {
+      backdrop.visible = false;
+      if (tex) scene.background = tex;
+      return;
+    }
+    scene.background = new THREE.Color(moods[key].sky);
+    if (!tex?.image?.width) {
+      backdrop.visible = false;
+      return;
+    }
+    backdrop.visible = true;
+    if (backdrop.material.map !== tex) {
+      backdrop.material.map = tex;
+      backdrop.material.needsUpdate = true;
+    }
+    const aspect = tex.image.width / tex.image.height;
+    const width = 13.5;
+    const height = width / aspect;
+    backdrop.scale.set(width / 18, height / 10, 1);
+    backdrop.position.set(0, 4.15, -8.8);
   }
 
   function playEye() {
@@ -975,8 +1012,39 @@ export function createTable(canvas, hooks) {
       camera.lookAt(0, shot.y, shot.z);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
+    } else if (api.zoomId != null) {
+      const phone = aspect < 0.9;
+      const y = phone ? 1.55 : 1.38;
+      const z = phone ? 2.2 : 1.68;
+      camera.up.set(0, 1, 0);
+      camera.fov = phone ? 34 : 26;
+      camera.position.set(0, phone ? 2.65 : 2.28, phone ? 5.05 : 4.55);
+      camera.lookAt(0, y, z);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
     }
     api.dirty = true;
+  }
+
+  function zoomTile(id) {
+    clearTimeout(api.phantomTap);
+    if (api.zoomId === id) return;
+    api.zoomId = id;
+    hooks.onZoom?.(id);
+    if (api.latest) apply(api.latest.state, api.latest.local, true);
+    else {
+      frameCamera();
+      api.moving = true;
+      api.dirty = true;
+    }
+  }
+
+  function endZoom() {
+    if (api.zoomId == null) return;
+    api.zoomId = null;
+    hooks.onZoomOut?.();
+    if (api.latest) apply(api.latest.state, api.latest.local, true);
+    else frameCamera();
   }
 
   function ndc(event) {
@@ -1038,6 +1106,11 @@ export function createTable(canvas, hooks) {
     api.dragPoint = null;
     api.previewOrder = null;
     const hit = rayHit(event);
+    if (api.zoomId != null) {
+      api.tapPointer = event.pointerId;
+      api.downHit = hit;
+      return;
+    }
     if (hit?.userData.action === 'tile') {
       api.dragging = true;
       api.pointerId = event.pointerId;
@@ -1062,6 +1135,31 @@ export function createTable(canvas, hooks) {
     preview(point);
   }
 
+  function pickTile(id) {
+    const now = performance.now();
+    const gap = now - (api.lastTap || 0);
+    const same = api.lastTapId === id;
+    const phantom = !!meshes.get('mine:' + id)?.userData.phantom;
+    api.lastTap = now;
+    api.lastTapId = id;
+    if (phantom && same && gap < 420) {
+      zoomTile(id);
+      return;
+    }
+    if (!phantom && same && gap < 420) return;
+    if (phantom) {
+      if (api.zoomId === id) return;
+      clearTimeout(api.phantomTap);
+      api.phantomTap = setTimeout(() => {
+        if (api.zoomId != null) return;
+        hooks.onSelect(id);
+      }, 280);
+      return;
+    }
+    if (api.zoomId != null) endZoom();
+    hooks.onSelect(id);
+  }
+
   function onUp(event) {
     const moved = Math.hypot(event.clientX - api.downX, event.clientY - api.downY);
     if (api.dragging) {
@@ -1077,18 +1175,23 @@ export function createTable(canvas, hooks) {
       ring.material.opacity = 0.2;
       const canPlay = myTurn() && ['compose', 'discard'].includes(api.state?.phase);
       const near = canPlay && point && point.z < 2.05 && Math.hypot(point.x, point.z) < 2.5;
-      if (moved < 14) hooks.onSelect(id);
+      if (moved < 14) pickTile(id);
       else if (near) hooks.onDiscard(id);
       else if (order) hooks.onArrange(order);
-      else hooks.onSelect(id);
+      else pickTile(id);
       return;
     }
     if (event.pointerId !== api.tapPointer) return;
     api.tapPointer = null;
     const hit = api.downHit;
     api.downHit = null;
+    if (api.zoomId != null) {
+      const onTile = hit?.userData?.tileId === api.zoomId && moved < 18;
+      if (!onTile) endZoom();
+      return;
+    }
     if (!hit || moved > 18) return;
-    if (hit.userData.action === 'tile') hooks.onSelect(hit.userData.tileId);
+    if (hit.userData.action === 'tile') pickTile(hit.userData.tileId);
     else if (hit.userData.action === 'draw') hooks.onDraw();
     else if (hit.userData.action === 'claim') hooks.onClaim();
     else if (hit.userData.action === 'gift') hooks.onGift?.(hit.userData.gift);
@@ -1141,6 +1244,104 @@ export function createTable(canvas, hooks) {
     }
     return true;
   }
+  const glasses = new Map();
+  function hourTone() {
+    const tones = {
+      plain: ['#f4e7c4', '#c8922a'],
+      volcano: ['#ffd0a8', '#ff5a1f'],
+      lie: ['#f0e4ff', '#9a6bff'],
+      night: ['#d5def5', '#7f93d4'],
+      swap: ['#fff3cc', '#e2b15a']
+    };
+    return tones[api.state?.island] || tones.plain;
+  }
+  function drawHourglass(canvas, ratio, hot) {
+    const ctx = canvas.getContext('2d');
+    const [rim, sand] = hourTone();
+    ctx.clearRect(0, 0, 128, 168);
+    ctx.beginPath();
+    ctx.moveTo(18, 16);
+    ctx.lineTo(110, 16);
+    ctx.lineTo(72, 82);
+    ctx.lineTo(110, 152);
+    ctx.lineTo(18, 152);
+    ctx.lineTo(56, 82);
+    ctx.closePath();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = sand;
+    const top = Math.max(0, ratio) * 62;
+    if (top > 1) ctx.fillRect(16, 80 - top, 96, top);
+    const bottom = Math.max(0, 1 - ratio) * 66;
+    if (bottom > 1) ctx.fillRect(16, 152 - bottom, 96, bottom);
+    ctx.restore();
+    ctx.strokeStyle = hot ? '#e07a5f' : rim;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.fillStyle = hot ? '#e07a5f' : rim;
+    ctx.fillRect(14, 10, 100, 7);
+    ctx.fillRect(14, 151, 100, 7);
+    if (ratio > 0.03 && ratio < 0.98) {
+      ctx.fillStyle = sand;
+      ctx.fillRect(60, 76, 8, 12);
+      const drip = (performance.now() / 90) % 14;
+      ctx.beginPath();
+      ctx.arc(64, 90 + drip, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  function glassPoint(rel) {
+    if (rel === 0) {
+      const phone = viewKind() === 'phone';
+      return new THREE.Vector3(phone ? 1.72 : 2.35, phone ? 0.92 : 0.78, phone ? 2.95 : 3.25);
+    }
+    const place = SEATS[rel];
+    const spot = namePlace(rel);
+    const tangent = new THREE.Vector3(place.out.z, 0, -place.out.x);
+    return new THREE.Vector3(
+      place.x + place.out.x * spot.outward + tangent.x * 0.48,
+      spot.yAvatar,
+      place.z + place.out.z * spot.outward + tangent.z * 0.48
+    );
+  }
+  function syncGlasses(now) {
+    const state = api.state;
+    const waiting = state?.waiting || [];
+    const left = state?.until ? Math.max(0, state.until - Date.now()) : 0;
+    const ratio = state?.until && state.limit ? Math.min(1, left / (state.limit * 1000)) : 0;
+    const live = state && !['lobby', 'ended', 'finished'].includes(state.phase) && left > 0 && waiting.length;
+    const keep = new Set(live ? waiting : []);
+    for (const [seat, item] of glasses) item.sprite.visible = keep.has(seat);
+    if (!live) return false;
+    const hot = ratio < 0.25;
+    const frameKey = (hot ? 'h' : 'c') + Math.round(ratio * 28) + (state.island || '') + Math.floor(now / 90) % 6;
+    for (const seat of waiting) {
+      let item = glasses.get(seat);
+      if (!item) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 168;
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false}));
+        scene.add(sprite);
+        item = {canvas, tex, sprite, key: ''};
+        glasses.set(seat, item);
+      }
+      item.sprite.visible = true;
+      const rel = visualRel(state, seat);
+      item.sprite.position.copy(glassPoint(rel));
+      const size = (rel === 0 ? 0.78 : 0.5) * (hot ? 1 + Math.sin(now / 140) * 0.05 : 1);
+      item.sprite.scale.set(size * 0.72, size, 1);
+      if (item.key !== frameKey) {
+        drawHourglass(item.canvas, ratio, hot);
+        item.tex.needsUpdate = true;
+        item.key = frameKey;
+      }
+    }
+    return true;
+  }
+
   function frame(now) {
     api.loop = requestAnimationFrame(frame);
     now = now || performance.now();
@@ -1248,7 +1449,8 @@ export function createTable(canvas, hooks) {
     }
     if (document.hidden || renderer.getContext().isContextLost()) return;
     const ambient = environment && !reduceMotion.matches && environment.update(now / 1000, Math.max(0, (effectUntil - now) / 700));
-    if (!ambient && !api.moving && !api.dragging && !fx.length && !api.canDraw && !api.canClaim && !api.dirty) return;
+    const sand = syncGlasses(now);
+    if (!sand && !ambient && !api.moving && !api.dragging && !fx.length && !api.canDraw && !api.canClaim && !api.dirty) return;
     wallMat.emissiveIntensity = api.canDraw ? 0.12 + Math.sin(now / 220) * 0.1 : 0;
     if (api.claimMesh?.userData.ownMat) {
       api.claimMesh.userData.ownMat.emissiveIntensity = api.canClaim ? 0.18 + Math.sin(now / 160) * 0.22 : 0.04;
@@ -1373,7 +1575,7 @@ export function createTable(canvas, hooks) {
       api.builtIsland = key;
       effectUntil = 0;
     }
-    scene.background = backdropTex.get(key) || new THREE.Color(mood.sky);
+    scene.background = new THREE.Color(mood.sky);
     backdrop.visible = false;
     renderer.setClearColor(mood.sky, 1);
     floor.visible = false;
@@ -1393,17 +1595,13 @@ export function createTable(canvas, hooks) {
     backMat.needsUpdate = true;
     wallMat.needsUpdate = true;
     api.mood = key;
-    if (backdropTex.has(key)) {
-      scene.background = backdropTex.get(key);
-    } else if (api.loadingBackdrop !== key) {
+    if (backdropTex.has(key)) placeBackdrop();
+    else if (api.loadingBackdrop !== key) {
       api.loadingBackdrop = key;
       backdropLoader.load('/scenes/' + key + '.jpg', tex => {
         tex.colorSpace = THREE.SRGBColorSpace;
         backdropTex.set(key, tex);
-        if (api.mood === key) {
-          scene.background = tex;
-          api.dirty = true;
-        }
+        if (api.mood === key) placeBackdrop();
       });
     }
     api.dirty = true;
@@ -1412,6 +1610,8 @@ export function createTable(canvas, hooks) {
     setMood,
     burst,
     armFlip(n) { api.flipId = n; },
+    zoomed() { return api.zoomId != null; },
+    clearZoom: endZoom,
     sync(state, local) {
       api.latest = {state, local};
       if (api.dragging) return;
