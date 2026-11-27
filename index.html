@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#102e27">
+<title>文字麻将 · 好友桌</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div id="top"><h1>文字麻将</h1><span id="room"></span></div>
+    <p id="clock"></p>
+    <div id="board"></div>
+    <p id="msg" role="status"></p>
+  </header>
+  <div id="main">
+    <section id="entry">
+      <h2>约朋友，开一桌。</h2>
+      <p>四人围坐。每人先有七张汉字牌。轮到你时，摸一张，或拿上家刚打出的字，把八个字排成一句话。另外三人里，有两人认可，这一局就是你的。一共四局。</p>
+      <label>你的昵称<input id="nick" maxlength="12" autocomplete="nickname" enterkeyhint="done" placeholder="牌桌上怎么称呼你"></label>
+      <button id="create" type="button">创建好友房</button>
+      <button id="solo" type="button">和机器人开桌</button>
+      <p>不用等另外三个人。机器人会摸牌、打牌；他们亮句时，由你点认可或不认可。</p>
+      <label>已有房号<input id="code" inputmode="numeric" maxlength="6" enterkeyhint="go" placeholder="六位房号"></label>
+      <button id="join" type="button">加入房间</button>
+    </section>
+    <p id="booting" hidden>正在回到牌桌…</p>
+    <div id="stage" hidden><canvas id="felt"></canvas></div>
+  </div>
+  <footer id="dock" hidden>
+    <p id="status"></p>
+    <p id="hint"></p>
+    <p id="sentence"></p>
+    <p id="detail"></p>
+    <div id="actions"></div>
+    <div id="editor" hidden>
+      <button id="propose" type="button">申请胡牌</button>
+      <button id="clear" type="button">清空句子</button>
+      <input id="note" maxlength="40" placeholder="给朋友一句解释，不能另补字（选填）">
+    </div>
+    <div id="tools">
+      <button id="invite" type="button">复制邀请链接</button>
+      <button id="home" type="button" hidden>再开一桌</button>
+    </div>
+  </footer>
+</div>
+<script type="importmap">
+{"imports":{"three":"/three.module.js"}}
+</script>
+<script type="module" src="/ui.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: word-mahjong
+    runtime: node
+    plan: free
+    # 四台手机可能来自不同网络。房间在这一台进程里，不能拆成多个实例。
+    numInstances: 1
+    buildCommand: npm test
+    startCommand: npm start
+    healthCheckPath: /health

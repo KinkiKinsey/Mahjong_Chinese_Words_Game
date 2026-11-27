@@ -1,0 +1,46 @@
+:root{font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;color:#f4ead1;background:#102e27}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#102e27}
+body{overflow:hidden}
+button,input{font:inherit}
+button{background:#eddfbc;color:#24372e;border:0;border-radius:10px;padding:10px 14px;min-height:44px;font-weight:650;cursor:pointer}
+button:disabled{opacity:.45}
+button:focus-visible,input:focus-visible{outline:2px solid #f0b96b;outline-offset:2px}
+input{border:0;border-radius:10px;padding:12px;background:#fff9e9;color:#24372e;font-size:16px}
+h1,h2,h3{font-family:"Songti SC","STSong","Noto Serif SC",serif;font-weight:650}
+h1{margin:0;font-size:26px}
+h2{margin:0 0 8px;font-size:28px}
+p{margin:6px 0;line-height:1.55}
+#app{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;transform-origin:0 0}
+header,#dock{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
+header{padding-top:max(8px,env(safe-area-inset-top));background:#14362e}
+#top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#room,#clock,#hint,#msg{color:#d7deca}
+#clock,#hint,#msg{font-size:13px}
+#msg{min-height:1.2em;color:#ffce89}
+#board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:6px 0 4px}
+#board:empty{display:none}
+#board div{min-width:0;background:#1b4036;border-radius:8px;padding:6px 4px;text-align:center}
+#board b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:650}
+#board small{display:block;color:#d2d8bf;font-size:11px}
+#board .active{box-shadow:inset 0 -3px 0 #f0b96b}
+#board .me{background:#245443}
+#main{min-height:0;position:relative}
+#entry{max-width:520px;margin:0 auto;padding:18px 16px 28px}
+#entry p{color:#e7ecda}
+#entry label{display:block;margin:16px 0 6px}
+#entry input,#entry button{display:block;width:100%}
+#entry button{margin-top:8px}
+#booting{padding:24px 16px}
+#stage{position:absolute;inset:0}
+#stage canvas{width:100%;height:100%;display:block;touch-action:none}
+#dock{background:linear-gradient(#14362ef2,#102e27 28px);padding-bottom:max(10px,env(safe-area-inset-bottom));max-height:46vh;overflow:auto}
+#status{font-family:"Songti SC","STSong",serif;font-size:20px;margin:2px 0}
+#sentence{font-family:"Songti SC","STSong","Noto Serif SC",serif;font-size:22px;letter-spacing:.08em;min-height:1.2em}
+#detail.reveal{font-family:"Songti SC","STSong","Noto Serif SC",serif;font-size:26px;letter-spacing:.06em}
+#actions,#tools,#editor{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#editor{margin-top:6px}
+#editor input{flex:1 1 180px;min-width:0}
+#tools{margin-top:6px}
+#tools button{background:#2c5648;color:#f4ead1}
+[hidden]{display:none!important}
