@@ -29,14 +29,21 @@
   <p id="msg" role="status"></p>
   <div id="main">
     <section id="entry">
-      <h2>约朋友，开一桌。</h2>
-      <p>四人围坐。每人先有七张汉字牌。轮到你时，摸一张，或拿上家刚打出的字，把八个字排成一句话。另外三人里，有两人认可，这一局就是你的。一共四局。</p>
-      <label>你的昵称<input id="nick" maxlength="12" autocomplete="nickname" enterkeyhint="done" placeholder="牌桌上怎么称呼你"></label>
-      <button id="create" type="button">创建好友房</button>
-      <button id="solo" type="button">和机器人开桌</button>
-      <p>不用等另外三个人。机器人会摸牌、打牌；他们亮句时，由你点认可或不认可。</p>
-      <label>已有房号<input id="code" inputmode="numeric" maxlength="6" enterkeyhint="go" placeholder="六位房号"></label>
-      <button id="join" type="button">加入房间</button>
+      <div class="gate">
+        <div class="mark" aria-hidden="true">字</div>
+        <h2>文字麻将</h2>
+        <p class="lede">点一下，坐上牌桌。</p>
+        <label class="nickline">称呼<input id="nick" maxlength="12" autocomplete="nickname" enterkeyhint="done" placeholder="牌友"></label>
+        <button id="solo" type="button"><span>开始</span><small>和三位机器人</small></button>
+        <div class="gate-row">
+          <button id="create" type="button">创建好友房</button>
+          <button id="joinOpen" type="button">加入房间</button>
+        </div>
+        <div id="joinBox" hidden>
+          <input id="code" inputmode="numeric" maxlength="6" enterkeyhint="go" placeholder="六位房号" aria-label="房号">
+          <button id="join" type="button">进入</button>
+        </div>
+      </div>
     </section>
     <p id="booting" hidden>正在回到牌桌…</p>
     <div id="stage" hidden><canvas id="felt"></canvas><div id="flys"></div></div>

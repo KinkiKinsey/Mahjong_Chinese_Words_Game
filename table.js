@@ -104,11 +104,11 @@ export function createTable(canvas, hooks) {
   const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x102e27);
+  scene.background = new THREE.Color(0x10251f);
   const camera = new THREE.PerspectiveCamera(54, 1, 0.1, 40);
 
-  scene.add(new THREE.HemisphereLight(0xfff4dd, 0x14352c, 0.62));
-  const sun = new THREE.DirectionalLight(0xfff1d4, 1.15);
+  scene.add(new THREE.HemisphereLight(0xfff4dd, 0x304638, 1.12));
+  const sun = new THREE.DirectionalLight(0xffe4bd, 1.65);
   sun.position.set(3.2, 11, 5.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(phone ? 512 : 1024, phone ? 512 : 1024);
@@ -137,18 +137,21 @@ export function createTable(canvas, hooks) {
 
   const felt = new THREE.Mesh(
     new THREE.CircleGeometry(5.15, 72),
-    new THREE.MeshStandardMaterial({color: 0x157346, roughness: 0.94})
+    new THREE.MeshStandardMaterial({map: surfaceTexture("felt", maxAniso), roughness: 0.95})
   );
   felt.rotation.x = -Math.PI / 2;
   felt.receiveShadow = true;
   scene.add(felt);
 
-  const woodMat = new THREE.MeshStandardMaterial({color: 0x6d4124, roughness: 0.74, metalness: 0.04});
+  const woodMat = new THREE.MeshStandardMaterial({map: surfaceTexture("wood", maxAniso), roughness: 0.52, metalness: 0.04});
   const rim = new THREE.Mesh(new THREE.RingGeometry(5.02, 5.82, 72), woodMat);
   rim.rotation.x = -Math.PI / 2;
   rim.position.y = -0.02;
   rim.receiveShadow = true;
   scene.add(rim);
+  const piping = new THREE.Mesh(new THREE.RingGeometry(4.98,5.015,96),
+    new THREE.MeshStandardMaterial({color:0xb9a16a,metalness:.35,roughness:.42}));
+  piping.rotation.x=-Math.PI/2; piping.position.y=.008;scene.add(piping);
 
   const railGeo = new THREE.BoxGeometry(3.7, 0.08, 0.14);
   const cushionGeo = new THREE.CylinderGeometry(0.38, 0.42, 0.08, 22);
@@ -176,7 +179,7 @@ export function createTable(canvas, hooks) {
   ring.position.y = 0.03;
   scene.add(ring);
 
-  const tileGeo = new THREE.BoxGeometry(TILE_W, TILE_H, TILE_T);
+  const tileGeo = roundedTile(TILE_W, TILE_H, TILE_T);
   const sideMat = new THREE.MeshStandardMaterial({color: 0xf4efe4, roughness: 0.46, metalness: 0.03});
   const backTex = backTexture(maxAniso);
   const backMat = new THREE.MeshStandardMaterial({map: backTex, color: 0xf7f2e7, roughness: 0.58, metalness: 0.02});
@@ -237,12 +240,28 @@ export function createTable(canvas, hooks) {
     labels.length = 0;
   }
 
+  function namePlace(rel) {
+    const tight = window.innerWidth < 820;
+    if (!tight) {
+      return {outward: rel === 0 ? 0.95 : 0.82, side: 0.78, yLabel: rel === 0 ? 0.55 : 1.02, yAvatar: rel === 0 ? 0.78 : 1.22, labelScale: 1, avatar: [0.52, 0.66]};
+    }
+    const sideSeat = rel === 1 || rel === 3;
+    return {
+      outward: rel === 0 ? 0.7 : sideSeat ? -2.2 : -1.45,
+      side: 0,
+      yLabel: rel === 0 ? 0.62 : sideSeat ? 0.95 : 1.55,
+      yAvatar: rel === 0 ? 0.84 : sideSeat ? 1.42 : 1.95,
+      labelScale: sideSeat ? 0.5 : 0.7,
+      avatar: sideSeat ? [0.34, 0.44] : [0.4, 0.5]
+    };
+  }
+
   function addLabel(text, rel, active) {
     const sprite = nameSprite(text, active, maxAniso);
     const seat = SEATS[rel];
-    const outward = rel === 0 ? 0.95 : 0.82;
-    const y = rel === 0 ? 0.55 : 1.02;
-    sprite.position.set(seat.x + seat.out.x * outward, y, seat.z + seat.out.z * outward);
+    const place = namePlace(rel);
+    sprite.scale.multiplyScalar(place.labelScale);
+    sprite.position.set(seat.x + seat.out.x * place.outward, place.yLabel, seat.z + seat.out.z * place.outward);
     scene.add(sprite);
     labels.push(sprite);
   }
@@ -252,12 +271,11 @@ export function createTable(canvas, hooks) {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false}));
-    sprite.scale.set(0.52, 0.66, 1);
+    const spot = namePlace(rel);
+    sprite.scale.set(spot.avatar[0], spot.avatar[1], 1);
     const place = SEATS[rel];
     const tangent = new THREE.Vector3(place.out.z, 0, -place.out.x);
-    const outward = rel === 0 ? 0.95 : 0.82;
-    const y = rel === 0 ? 0.78 : 1.22;
-    sprite.position.set(place.x + place.out.x * outward + tangent.x * 0.78, y, place.z + place.out.z * outward + tangent.z * 0.78);
+    sprite.position.set(place.x + place.out.x * spot.outward + tangent.x * spot.side, spot.yAvatar, place.z + place.out.z * spot.outward + tangent.z * spot.side);
     scene.add(sprite);
     labels.push(sprite);
   }
@@ -334,6 +352,7 @@ export function createTable(canvas, hooks) {
       const tile = state.hand.find(item => item.id === id);
       if (!tile || !mineSlots[i]) return;
       const pos = mineSlots[i].clone();
+      if (id === local.fresh && i === ids.length - 1) pos.x += .15;
       const leaving = (state.gone || []).includes(tile.g);
       if (id === local.pending) pos.set(0, 0.66, 1.05);
       else if (leaving) pos.y += 0.2;
@@ -405,7 +424,7 @@ export function createTable(canvas, hooks) {
     const labelKey = state.people.map((person, seat) => {
       const rel = (seat - state.seat + 4) % 4;
       const text = person ? person.name + (seat === state.seat ? '（我）' : '') : '空位';
-      return rel + text + (live && seat === state.active ? '1' : '0');
+      return rel + text + (live && seat === state.active ? '1' : '0') + (window.innerWidth < 820 ? 't' : 'w');
     }).join('|');
     if (labelKey !== api.labelKey) {
       clearLabels();
@@ -435,7 +454,7 @@ export function createTable(canvas, hooks) {
     const parent = canvas.parentElement;
     const width = Math.max(1, parent.clientWidth);
     const height = Math.max(1, parent.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2));
     api.dirty = true;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
@@ -577,12 +596,20 @@ export function createTable(canvas, hooks) {
   canvas.addEventListener('pointerdown', onDown, {passive: false});
   canvas.addEventListener('pointermove', onMove, {passive: false});
   canvas.addEventListener('pointerup', onUp);
-  canvas.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('pointercancel', event => {
+    if (event.pointerId !== api.pointerId && event.pointerId !== api.tapPointer) return;
+    api.dragging = false;
+    api.dragId = api.pointerId = api.tapPointer = api.downHit = api.previewOrder = api.dragPoint = null;
+    unlockMeshes();
+    ring.material.opacity = .2;
+    if (api.latest) apply(api.latest.state, api.latest.local, true);
+  });
   canvas.addEventListener('contextmenu', event => event.preventDefault());
   const observer = new ResizeObserver(() => resize());
   observer.observe(canvas.parentElement);
   resize();
 
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let lastFrame = performance.now();
   function frame(now) {
     api.loop = requestAnimationFrame(frame);
@@ -590,7 +617,7 @@ export function createTable(canvas, hooks) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
     if (api.moving || api.dragging) {
-      const glide = 1 - Math.exp(-14 * dt);
+      const glide = reduceMotion.matches ? 1 : 1 - Math.exp(-14 * dt);
       let still = false;
       for (const mesh of meshes.values()) {
         if (mesh.userData.lock) {
@@ -641,49 +668,75 @@ export function createTable(canvas, hooks) {
   };
 }
 
-function faceTexture(glyph, anisotropy) {
+// Shared meshes and textures keep all 3D tiles on the same art system.
+function roundedTile(width, height, depth) {
+  const radius = 0.035;
+  const geometry = new THREE.BoxGeometry(width, height, depth, 6, 8, 4);
+  const positions = geometry.attributes.position;
+  const normals = geometry.attributes.normal;
+  const half = new THREE.Vector3(width / 2 - radius, height / 2 - radius, depth / 2 - radius);
+  const lower = half.clone().negate();
+  const point = new THREE.Vector3(), core = new THREE.Vector3(), normal = new THREE.Vector3();
+  for (let i = 0; i < positions.count; i++) {
+    point.fromBufferAttribute(positions, i);
+    core.copy(point).clamp(lower, half);
+    normal.subVectors(point, core).normalize();
+    point.copy(core).addScaledVector(normal, radius);
+    positions.setXYZ(i, point.x, point.y, point.z);
+    normals.setXYZ(i, normal.x, normal.y, normal.z);
+  }
+  return geometry;
+}
+
+function surfaceTexture(kind, anisotropy) {
   const canvas = document.createElement('canvas');
-  canvas.width = 384;
-  canvas.height = 480;
-  const pen = canvas.getContext('2d');
-  pen.fillStyle = '#f7f1e6';
-  pen.fillRect(0, 0, 384, 480);
-  pen.strokeStyle = '#e4d7c0';
-  pen.lineWidth = 16;
-  pen.strokeRect(14, 14, 356, 452);
-  pen.fillStyle = '#2a2118';
-  pen.font = '700 268px "Songti SC","STSong","Source Han Serif SC","Noto Serif SC","PingFang SC","Microsoft YaHei",serif';
-  pen.textAlign = 'center';
-  pen.textBaseline = 'middle';
-  pen.fillText(glyph, 192, 250);
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(256, 256);
+  const wood = kind === 'wood';
+  let seed = 47;
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const a = x * Math.PI / 128, b = y * Math.PI / 128;
+    const v = wood ? 9 * Math.sin(17*b + 1.8*Math.sin(a)) + 3*Math.sin(41*b + Math.cos(2*a)) :
+      3*Math.cos(64*(a+b)) + 2*Math.cos(64*(a-b));
+    const grain = v + (seed/4294967296 - .5) * 10;
+    const i = (y * 256 + x) * 4;
+    const base = wood ? [89,54,39] : [34,85,75];
+    for(let k=0;k<3;k++) image.data[i+k]=base[k]+grain;
+    image.data[i+3]=255;
+  }
+  ctx.putImageData(image,0,0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(wood ? 3 : 7, wood ? 3 : 7);
   tex.anisotropy = anisotropy;
   return tex;
 }
 
-function backTexture(anisotropy) {
+function faceTexture(glyph, anisotropy) {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 320;
-  const pen = canvas.getContext('2d');
-  pen.fillStyle = '#f3ecdf';
-  pen.fillRect(0, 0, 256, 320);
-  pen.strokeStyle = '#d5c6ae';
-  pen.lineWidth = 16;
-  pen.strokeRect(20, 20, 216, 280);
-  pen.strokeStyle = '#cbb89a';
-  pen.lineWidth = 8;
-  pen.beginPath();
-  pen.arc(128, 160, 58, 0, Math.PI * 2);
-  pen.stroke();
-  pen.beginPath();
-  pen.arc(128, 160, 24, 0, Math.PI * 2);
-  pen.stroke();
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = anisotropy;
-  return tex;
+  canvas.width=192; canvas.height=248;
+  const c=canvas.getContext('2d'), wash=c.createLinearGradient(0,0,174,248);
+  wash.addColorStop(0,'#fffaf0');wash.addColorStop(.65,'#f5ebd5');wash.addColorStop(1,'#dbc9a9');
+  c.fillStyle=wash;c.fillRect(0,0,192,248);
+  c.strokeStyle='#b99d72';c.lineWidth=2;c.strokeRect(9,9,174,230);
+  c.fillStyle='#284239';c.font='bold 137px "Songti SC","Noto Serif CJK SC","Microsoft YaHei",serif';c.textAlign='center';c.textBaseline='middle';
+  c.shadowColor='#fff';c.shadowOffsetY=2;c.fillText(glyph,96,124,155);c.shadowOffsetY=0;
+  c.fillStyle='#a14d39';c.fillRect(149,208,13,13);
+  const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=anisotropy;return tex;
+}
+
+function backTexture(anisotropy) {
+  const canvas=document.createElement('canvas');canvas.width=160;canvas.height=208;
+  const c=canvas.getContext('2d'),wash=c.createLinearGradient(0,0,160,208);
+  wash.addColorStop(0,'#427c68');wash.addColorStop(1,'#103f37');c.fillStyle=wash;c.fillRect(0,0,160,208);
+  c.strokeStyle='#b9b68a';c.lineWidth=2;c.strokeRect(10,10,140,188);c.strokeRect(15,15,130,178);
+  c.translate(80,104);c.rotate(Math.PI/4);
+  for(const n of [18,25,32])c.strokeRect(-n,-n,2*n,2*n);
+  c.fillStyle='#d0ab70';c.fillRect(-5,-5,10,10);
+  const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=anisotropy;return tex;
 }
 
 function nameSprite(text, active, anisotropy) {

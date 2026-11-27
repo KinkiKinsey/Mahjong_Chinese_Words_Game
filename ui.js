@@ -90,8 +90,12 @@ function reconcile(hand) {
   if (pendingDelete && !(hand || []).some(tile => tile.g === pendingDelete)) pendingDelete = null;
 }
 
+let freshTile = null;
 function update(next) {
   const previous = state;
+  if (previous?.round === next.round && previous.hand.length === 7 && next.hand.length === 8) {
+    freshTile = next.hand.find(tile => !previous.hand.some(old => old.id === tile.id))?.id ?? null;
+  } else if (previous?.round !== next.round || next.hand.length !== 8) freshTile = null;
   if (state && state.stage !== next.stage) el('note').value = '';
   window.tableAudio?.transition(previous, next);
   state = next;
@@ -234,6 +238,7 @@ function paint() {
     const cell = document.createElement('div');
     const live = ['take', 'compose', 'discard', 'vote'].includes(s.phase) && i === s.active;
     cell.className = `${live ? 'active' : ''} ${i === s.seat ? 'me' : ''}`.trim();
+    cell.dataset.relative = String((i-s.seat+4)%4);
     if (!person) cell.textContent = '空位';
     else {
       const portrait = document.createElement('img');
@@ -243,7 +248,11 @@ function paint() {
       const name = document.createElement('b');
       name.textContent = person.name + (i === s.seat ? '（我）' : '');
       const meta = document.createElement('small');
-      const bits = [person.score + '胜'];
+      const relative = (i-s.seat+4)%4;
+      const bits = [[ '本家','下家','对家','上家' ][relative], person.score+'胜'];
+      if (s.round && s.counts) bits.push(s.counts[i]+'张');
+      name.title=person.name;
+      if (live) bits[0] = s.phase === 'vote' ? '亮句' : '行动中';
       if (['lobby', 'ended'].includes(s.phase)) bits.push(person.ready ? '已准备' : '未准备');
       if (s.phase === 'discard' && s.bonus && i === s.active) bits.push('多' + s.bonus + '秒');
       meta.textContent = bits.join(' · ');
@@ -255,6 +264,10 @@ function paint() {
       cell.append(portrait, name, meta, track);
       if (i !== s.seat) {
         cell.classList.add('aim');
+        cell.tabIndex = 0;
+        cell.setAttribute('role','button');
+        cell.setAttribute('aria-label',person.name+'，'+bits.join('，')+'，发表情');
+        cell.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();cell.click()}};
         cell.onclick = () => {
           emoteTo = i;
           el('emoteBox').hidden = false;
@@ -360,7 +373,7 @@ function paint() {
   el('propose').disabled = !(editing && order.length === 8 && pendingDiscard == null);
   el('home').hidden = s.phase !== 'finished';
   ensureTable();
-  table?.sync(s, {order, selected, pending: pendingDiscard});
+  table?.sync(s, {order, selected, pending: pendingDiscard, fresh:freshTile});
   clock();
   renderEmotes(s);
   playEmote(s);
@@ -599,16 +612,35 @@ el('clear').onclick = () => {
   pendingDiscard = null;
   paint();
 };
+function seatName() {
+  const name = el('nick').value.trim() || '牌友';
+  el('nick').value = name;
+  localStorage.nick = name;
+  return name;
+}
+el('joinOpen').onclick = () => {
+  const box = el('joinBox');
+  box.hidden = !box.hidden;
+  if (!box.hidden) el('code').focus();
+};
 for (const op of ['create', 'join', 'solo']) {
   el(op).onclick = () => {
-    localStorage.nick = el('nick').value;
-    const data = {name: el('nick').value};
-    if (op !== 'solo') data.code = el('code').value.trim();
+    const name = seatName();
+    const data = {name};
+    if (op === 'join') {
+      data.code = el('code').value.trim();
+      if (!data.code) {
+        el('joinBox').hidden = false;
+        el('code').focus();
+        say('请填写六位房号');
+        return;
+      }
+    }
     act(op, data);
   };
 }
 el('nick').addEventListener('keydown', event => {
-  if (event.key === 'Enter') el('create').click();
+  if (event.key === 'Enter') el('solo').click();
 });
 el('code').addEventListener('keydown', event => {
   if (event.key === 'Enter') el('join').click();
