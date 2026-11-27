@@ -79,7 +79,18 @@
    if (!document.hidden && !muted) play(bytes, false, 0.45);
   } catch {}
  }
- function gesture() {
+ function tryAuto() {
+  if (muted || document.hidden) return;
+  unlocked = true;
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  const started = musicEl.play();
+  if (started) started.catch(() => { unlocked = false; });
+ }
+ tryAuto();
+ window.addEventListener('pageshow', tryAuto);
+ let holdToggle = false;
+ function gesture(event) {
+  if (!unlocked && event.target?.closest?.('#soundToggle')) holdToggle = true;
   unlocked = true;
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
   music();
@@ -88,8 +99,8 @@
    if (ctx.state !== 'running') ctx.resume().catch(() => {});
   } catch {}
  }
- document.addEventListener('pointerdown', gesture, {passive: true});
- document.addEventListener('touchend', gesture, {passive: true});
+ document.addEventListener('pointerdown', gesture, {capture: true, passive: true});
+ document.addEventListener('touchend', gesture, {capture: true, passive: true});
  document.addEventListener('keydown', gesture);
  document.addEventListener('visibilitychange', () => {
   if (document.hidden || !ctx) { music(); return; }
@@ -102,6 +113,12 @@
   music();
  }
  toggle.onclick = () => {
+  if (holdToggle) {
+   holdToggle = false;
+   muted = false;
+   save();
+   return;
+  }
   muted = !muted;
   save();
  };

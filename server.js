@@ -230,21 +230,22 @@ function closeVote(r){
   else if(votes.filter(v=>!v).length>=2)rejectProposal(r)
 }
 function stepBots(r){
+  const auto=p=>p?.bot||p?.away;
   if(r.phase==='vote'){
     const pending=[];
-    r.people.forEach((p,i)=>{if(p.bot&&i!==r.active&&!(i in r.proposal.votes))pending.push(i)});
+    r.people.forEach((p,i)=>{if(auto(p)&&i!==r.active&&!(i in r.proposal.votes))pending.push(i)});
     if(!pending.length)return false;
-    if(!r.people[r.active].bot){
+    if(!auto(r.people[r.active])){
       for(const i of pending){r.proposal.votes[i]=true;if(Object.values(r.proposal.votes).filter(Boolean).length>=2)break}
       closeVote(r);return true
     }
     let human;
-    r.people.forEach((p,i)=>{if(!p.bot&&i!==r.active&&i in r.proposal.votes)human=r.proposal.votes[i]});
+    r.people.forEach((p,i)=>{if(!p.bot&&!p.away&&i!==r.active&&i in r.proposal.votes)human=r.proposal.votes[i]});
     if(human===undefined)return false;
     r.proposal.votes[pending[0]]=human;closeVote(r);return true
   }
   if(botStep(r,phase,finish))return true;
-  if(!r.people[r.active]?.bot)return false;
+  if(!auto(r.people[r.active]))return false;
   if(r.phase==='take'){take(r,false);return true}
   if(r.phase==='compose'||r.phase==='discard'){botDiscard(r);return true}
   return false
@@ -252,7 +253,7 @@ function stepBots(r){
 let botPace=900;
 export function useBotPace(ms){botPace=ms}
 function runBots(r){
-  if(!r?.people?.some(p=>p.bot))return;
+  if(!r?.people?.some(p=>p.bot||p.away))return;
   const steps=botPace>0?1:24;
   for(let n=0;n<steps;n++){
     if(botPace>0&&r.botAt&&Date.now()-r.botAt<botPace)return;
@@ -263,9 +264,11 @@ function runBots(r){
       return
     }
     if(r.phase==='finished'){for(const p of r.people)if(p.bot)p.ready=true;return}
-    if(['take','compose','discard','gift','aim'].includes(r.phase)&&!r.people[r.active]?.bot)return;
-    if(r.phase==='vote'&&r.people.some((p,i)=>!p.bot&&i!==r.active&&!(i in r.proposal.votes)))return;
-    if(r.phase==='cover'&&r.people.some((p,i)=>!p.bot&&i!==r.active&&r.covers?.[i]==null))return;
+    const actor=r.people[r.active];
+    const stepping=actor?.bot||actor?.away;
+    if(['take','compose','discard','gift','aim'].includes(r.phase)&&!stepping)return;
+    if(r.phase==='vote'&&r.people.some((p,i)=>!p.bot&&!p.away&&i!==r.active&&!(i in r.proposal.votes)))return;
+    if(r.phase==='cover'&&r.people.some((p,i)=>!p.bot&&!p.away&&i!==r.active&&r.covers?.[i]==null))return;
     if(r.phase==='guess'||r.phase==='doubt'){stepBots(r);r.botAt=Date.now();return}
     if(!stepBots(r))return;
     r.botAt=Date.now()
@@ -395,7 +398,7 @@ function view(r,i){
  const base={code:r.code,seat:i,phase:r.phase,stage:r.stage,round:r.round,active:r.active,until:r.until,limit:r.limit||0,
  bonus:r.phase==='discard'?r.bonus||0:0,waiting:clockSeats(r),lexicon:added.size,gone:[...gone],
  mode:r.mode||'classic',isle:r.isle||'',host:i===0,launchAt:r.launchAt||0,
- people:r.people.map(({name,ready,score,bot,role,roleLock})=>({name,ready,score,bot:!!bot,role:role||'',locked:!!roleLock})),
+ people:r.people.map(({name,ready,score,bot,role,roleLock,away})=>({name:away?'暂离':name,ready,score,bot:!!bot,role:away?'':(role||''),locked:!!roleLock,away:!!away})),
  hand:(r.hands?.[i]||[]).map(id=>{
    const real=glyph(id),phantom=!!r.phantom?.has(id),mask=r.masks?.[id]||'';
    return phantom?{id,g:mask||'',phantom:true,mask,real}:{id,g:real}
@@ -464,12 +467,31 @@ export async function handle(req,res){
   }
   const r=rooms.get(code);need(r,'房间不存在或已结束');let i=r.people.findIndex(p=>p.token===token);
   if(i<0&&['create','join','solo'].includes(b.op)){
-    need(r.people.length<4&&r.phase==='lobby','房间已满');need(typeof b.name==='string'&&b.name.trim(),'请填写昵称');
-    i=r.people.push({name:b.name.trim().slice(0,12),token,ready:false,score:0,role:roleOk(b.role)?b.role:''})-1
+    const open=b.op==='join'?r.people.findIndex(p=>p.away):-1;
+    if(open>=0){
+      need(typeof b.name==='string'&&b.name.trim(),'请填写昵称');
+      const seat=r.people[open];
+      seat.name=b.name.trim().slice(0,12);seat.token=token;seat.away=false;seat.bot=false;seat.ready=false;
+      i=open
+    }else{
+      need(r.people.length<4&&r.phase==='lobby','房间已满');need(typeof b.name==='string'&&b.name.trim(),'请填写昵称');
+      i=r.people.push({name:b.name.trim().slice(0,12),token,ready:false,score:0,role:roleOk(b.role)?b.role:''})-1
+    }
   }
   need(i>=0,'请先加入房间');r.last=Date.now();tick(r);
   if(b.op==='leave'){
-    need(['lobby','ended','finished'].includes(r.phase),'开局后不能离开');
+    const playing=['lobby','ended','finished'].includes(r.phase);
+    const humans=r.people.filter((p,n)=>n!==i&&!p.bot&&!p.away);
+    if(!playing&&humans.length){
+      r.people[i].away=true;r.people[i].token='';r.people[i].ready=false;
+      return send(200,{left:true,rejoin:true,code})
+    }
+    if(!playing){
+      r.phase='lobby';r.until=0;r.limit=0;r.bonus=0;r.launchAt=0;r.held=false;r.proposal=null;r.hands=null;r.deck=null;r.river=[];r.result='';r.claim=false;r.got=null;r.stage++;
+      for(const p of r.people){p.away=false;if(p.bot)p.ready=!!r.wait;else p.ready=false}
+      runBots(r);
+      return send(200,view(r,i))
+    }
     r.people.splice(i,1);
     return send(200,{left:true,code,stage:r.stage,match:r.match})
   }

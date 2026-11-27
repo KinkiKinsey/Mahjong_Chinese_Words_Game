@@ -1514,20 +1514,7 @@ el('addWord').onclick = async () => {
 el('word').addEventListener('keydown', event => {
   if (event.key === 'Enter') el('addWord').click();
 });
-async function leaveTable() {
-  if (state && !['lobby', 'ended', 'finished'].includes(state.phase)) {
-    say('这一局还没结束');
-    return;
-  }
-  const current = state;
-  if (current?.code) {
-    try {
-      await api({op: 'leave', code: current.code, stage: current.stage, match: current.match});
-    } catch (error) {
-      say(error.message);
-      return;
-    }
-  }
+function showMenu() {
   generation++;
   delete localStorage.role;
   previewRole = '';
@@ -1546,6 +1533,33 @@ async function leaveTable() {
   el('entry').hidden = false;
   window.tableAudio?.gate?.();
   if (el('soundToggle')) el('top').appendChild(el('soundToggle'));
+}
+async function leaveTable() {
+  const current = state;
+  if (current?.code) {
+    let next;
+    try {
+      next = await api({op: 'leave', code: current.code, stage: current.stage, match: current.match});
+    } catch (error) {
+      say(error.message);
+      return;
+    }
+    if (next?.rejoin) {
+      const code = next.code;
+      showMenu();
+      el('code').value = code;
+      setJoin(true);
+      history.replaceState(null, '', '?room=' + code);
+      say('房间还在，可以再加入');
+      return;
+    }
+    if (next && !next.left) {
+      update(next);
+      say('这一局先停在房间里');
+      return;
+    }
+  }
+  showMenu();
   history.replaceState(null, '', location.pathname);
 }
 el('home').onclick = () => leaveTable();
