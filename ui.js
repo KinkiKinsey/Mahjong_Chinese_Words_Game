@@ -1221,8 +1221,9 @@ function liftForKeyboard() {
   const viewport = window.visualViewport;
   if (!viewport) return;
   const app = el('app');
-  app.style.height = viewport.height + 'px';
-  app.style.transform = `translateY(${viewport.offsetTop}px)`;
+  const shifted = viewport.offsetTop > 1;
+  app.style.height = shifted ? viewport.height + 'px' : '';
+  app.style.transform = shifted ? `translateY(${viewport.offsetTop}px)` : '';
 }
 
 el('propose').onclick = () => {

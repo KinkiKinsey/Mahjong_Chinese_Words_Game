@@ -355,11 +355,13 @@ header{border-bottom:1px solid #e7c791}
 #app.playing.live #emote,#app.playing.live #sideMore{position:static;grid-row:auto;grid-column:auto}
 #app.playing.live #emote,#app.playing.live #sideMore summary,#app.playing.live #soundToggle,#app.playing.live #ledger{min-height:40px;padding:8px 14px;background:#f4efe4;color:#14221c;border-radius:999px}
 @media (max-width:700px){
-  #app.playing.live #rail{left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));justify-content:flex-end;z-index:20}
+  #app.playing.live #rail{left:auto;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));width:max-content;max-width:calc(100vw - 16px);justify-content:flex-end;z-index:20}
   #app.playing.live #emote,#app.playing.live #sideMore summary,#app.playing.live #soundToggle,#app.playing.live #ledger{min-height:36px;padding:6px 10px;font-size:13px}
-  #app.playing.live #dock{position:relative;z-index:6;padding-top:10px}
-  #app.playing.live #actions{display:flex}
-  #app.playing.live #actions button{flex:1 1 100%;min-height:48px}
+  #app.playing.live #sideMore[open],#app.playing.live #emoteBox{position:fixed;top:calc(52px + env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));left:max(8px,env(safe-area-inset-left));bottom:auto;width:auto;max-height:min(46dvh,360px);z-index:24}
+  #app.playing.live #dock{position:relative;z-index:12;max-height:none!important;overflow:visible;padding:8px 12px max(10px,env(safe-area-inset-bottom))}
+  #app.playing.live #actions{display:flex;width:100%}
+  #app.playing.live #actions button{flex:1 1 100%;width:100%;min-height:52px;font-size:18px}
+  #msg{top:calc(56px + env(safe-area-inset-top))}
 }
 #app.playing.live #clear{display:none}
 #flames{display:flex;justify-content:center;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 16px);margin:2px auto 8px;padding:6px 12px 6px 10px;background:#2a120e;border:1px solid #ffb15a;border-radius:999px;box-shadow:0 0 18px #ff6a2a88}
@@ -419,6 +421,17 @@ header{border-bottom:1px solid #e7c791}
 #app.lobby>#dock{flex:1 1 auto;min-height:0;max-height:none!important;overflow:auto;-webkit-overflow-scrolling:touch}
 #app.lobby #cast{max-height:none!important;overflow:visible}
 #app.lobby #actions{position:static;padding-top:8px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+@media (max-width:700px){
+  #app.lobby #help{display:none}
+  #app.lobby #rail{display:grid!important;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px;width:100%;padding:0 8px 6px}
+  #app.lobby #board{grid-column:1 / -1;grid-row:2;width:100%}
+  #app.lobby #emote{grid-column:2;grid-row:1;justify-self:end;margin:0}
+  #app.lobby #sideMore{grid-column:3;grid-row:1;justify-self:end}
+  #app.lobby #ledger{grid-column:1;grid-row:1}
+  #app.lobby #sideMore[open],#app.lobby #emoteBox{position:fixed;top:calc(108px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));bottom:auto;width:auto;max-height:min(42dvh,320px);z-index:24}
+  #app.lobby #actions{position:sticky;bottom:0;z-index:15;background:#1b141bf2;padding-top:8px}
+  #app.lobby #actions button{width:100%;min-height:52px}
+}
 #app.lobby #board{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;overflow:visible}
 @media (max-width:520px){
   #app.lobby #board{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px}

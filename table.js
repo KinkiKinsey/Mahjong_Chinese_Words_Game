@@ -954,27 +954,28 @@ export function createTable(canvas, hooks) {
     if (!api.mood) return;
     const key = api.mood;
     const tex = backdropTex.get(key);
-    const phone = viewKind() === 'phone';
-    if (!phone) {
-      backdrop.visible = false;
-      if (tex) scene.background = tex;
-      return;
-    }
-    scene.background = new THREE.Color(moods[key].sky);
+    backdrop.visible = false;
     if (!tex?.image?.width) {
-      backdrop.visible = false;
+      scene.background = new THREE.Color(moods[key].sky);
       return;
     }
-    backdrop.visible = true;
-    if (backdrop.material.map !== tex) {
-      backdrop.material.map = tex;
-      backdrop.material.needsUpdate = true;
+    const imageAspect = tex.image.width / tex.image.height;
+    const viewAspect = camera.aspect || 1;
+    if (viewKind() === 'phone' && imageAspect > 0) {
+      if (imageAspect > viewAspect) {
+        const span = viewAspect / imageAspect;
+        tex.repeat.set(span, 1);
+        tex.offset.set((1 - span) / 2, 0);
+      } else {
+        const span = imageAspect / viewAspect;
+        tex.repeat.set(1, span);
+        tex.offset.set(0, (1 - span) / 2);
+      }
+    } else {
+      tex.repeat.set(1, 1);
+      tex.offset.set(0, 0);
     }
-    const aspect = tex.image.width / tex.image.height;
-    const width = 13.5;
-    const height = width / aspect;
-    backdrop.scale.set(width / 18, height / 10, 1);
-    backdrop.position.set(0, 4.15, -8.8);
+    scene.background = tex;
   }
 
   function playEye() {

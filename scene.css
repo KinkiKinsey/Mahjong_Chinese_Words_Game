@@ -12,7 +12,7 @@
 @media (max-width:700px){
  #app:not(.playing) #main{background:#1c151d}
  #app:not(.playing) #main::before{content:"";display:block;flex:1 0 auto;width:100%;min-height:clamp(235px,46svh,580px);margin:0;background:linear-gradient(0deg,#1c151d 0%,#1c151db8 15%,transparent 55%),url(/cast/login.png) 73% 26%/cover no-repeat}
- #app.playing #stage{background:#10141a}
+ #app.playing #stage{background:#10141a var(--scene-art) center/cover no-repeat}
 }
 @media (max-width:700px) and (max-height:650px){
  #app:not(.playing) #main::before{min-height:205px}
