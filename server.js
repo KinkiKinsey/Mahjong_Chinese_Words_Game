@@ -19,26 +19,76 @@ const extra=JSON.parse(readFileSync(new URL('./glyphs-extra.json',import.meta.ur
 if(!Array.isArray(extra)||extra.some(g=>typeof g!=='string'||[...g].length!==1))throw Error('词表有误');
 const builtin=new Set([...base,...extra]);
 const added=new Set();
+const gone=new Set();
+const MIN_DECK=64;
 let lexiconFile=new URL('./lexicon.json',import.meta.url);
+function saveLexicon(){writeFileSync(lexiconFile,JSON.stringify({added:[...added],gone:[...gone]}))}
 function loadLexicon(){
-  added.clear();
+  added.clear();gone.clear();
   try{
     const data=JSON.parse(readFileSync(lexiconFile,'utf8'));
-    for(const g of data)if(typeof g==='string'&&[...g].length===1&&!builtin.has(g))added.add(g);
+    const more=Array.isArray(data)?data:Array.isArray(data.added)?data.added:[];
+    const banned=Array.isArray(data)||!Array.isArray(data.gone)?[]:data.gone;
+    for(const g of more)if(typeof g==='string'&&[...g].length===1&&/\p{L}/u.test(g)&&!builtin.has(g))added.add(g);
+    for(const g of banned)if(typeof g==='string'&&[...g].length===1&&/\p{L}/u.test(g))gone.add(g);
   }catch{/* 还没有追加词库 */}
 }
 loadLexicon();
 export function useLexiconFile(file){lexiconFile=file;loadLexicon()}
-export function currentGlyphs(){const more=[...added];return [...base,...base,...extra,...extra,...more,...more]}
+function tally(skip){
+  const seen=new Map();
+  const list=[];
+  for(const g of [...base,...base,...extra,...extra,...added,...added]){
+    if(skip.has(g))continue;
+    const n=seen.get(g)||0;
+    if(n>=4)continue;
+    seen.set(g,n+1);list.push(g);
+  }
+  return list;
+}
+export function currentGlyphs(){return tally(gone)}
+function keepWords(glyphs){
+  let n=0;
+  for(const g of glyphs){
+    if(typeof g!=='string'||!gone.has(g))continue;
+    gone.delete(g);
+    if(!builtin.has(g))added.add(g);
+    n++;
+  }
+  if(n)saveLexicon();
+  return n;
+}
+export function dropWords(glyphs){
+  const unique=[];
+  for(const g of glyphs){
+    if(typeof g!=='string'||[...g].length!==1||!/\p{L}/u.test(g)||gone.has(g)||unique.includes(g))continue;
+    unique.push(g);
+  }
+  if(!unique.length)throw Error('请选择手里的字');
+  const trial=new Set(gone);
+  for(const g of unique)trial.add(g);
+  if(tally(trial).length<MIN_DECK)throw Error('再删就没牌可摸了');
+  for(const g of unique){gone.add(g);added.delete(g)}
+  saveLexicon();
+  return unique;
+}
 export function addWords(text){
   let fresh=0;
   for(const g of [...String(text)]){
-    if(!/\p{L}/u.test(g)||builtin.has(g)||added.has(g))continue;
+    if(!/\p{L}/u.test(g))continue;
+    if(gone.has(g)){
+      gone.delete(g);
+      if(!builtin.has(g))added.add(g);
+      fresh++;
+      if(fresh>=40)break;
+      continue;
+    }
+    if(builtin.has(g)||added.has(g))continue;
     if(added.size>=2000)break;
     added.add(g);fresh++;
     if(fresh>=40)break;
   }
-  writeFileSync(lexiconFile,JSON.stringify([...added]));
+  saveLexicon();
   return fresh;
 }
 function need(ok,msg='操作已过期，请重试'){if(!ok)throw Error(msg)}
@@ -58,6 +108,7 @@ function end(r,winner){
 function take(r,claim){
   need(!claim||r.river.length,'没有可拿的弃字');
   if(!claim&&!r.deck.length)return end(r,null);
+  if(claim)keepWords([r.tiles[r.river.at(-1)]]);
   r.got=claim?r.river.pop():r.deck.pop();r.claim=claim;r.hands[r.active].push(r.got);phase(r,'compose',45)
 }
 function discard(r,id){
@@ -128,11 +179,21 @@ function runBots(r){
     if(!stepBots(r))return
   }
 }
-const faces=new Set(['haha','jiuzhe','bufu','jile','shenle','wuyu','haopai','mogui','guile','kanwo','chouxiang','aile','chaofeng','guzhang','tanqi','wenhao','huole','chonga','xiaci','wenle']);
+const faces=new Set(['haha','jiuzhe','bufu','jile','shenle','wuyu','haopai','mogui','guile','kanwo','chouxiang','aile','chaofeng','guzhang','tanqi','wenhao','huole','chonga','xiaci','wenle','shit','shit2','shit3','chou','la','pen','liekai','goutou','chigua']);
 function move(r,i,b){
   if(b.op==='words'){
     need(typeof b.text==='string'&&b.text.trim(),'请写入要加的字');
     addWords(b.text);
+    return
+  }
+  if(b.op==='drop'||b.op==='keep'){
+    need(r.hands,'开局后才能删字');
+    need(Array.isArray(b.glyphs)&&b.glyphs.length&&b.glyphs.length<=8,'请选择手里的字');
+    const held=new Set(r.hands[i].map(id=>r.tiles[id]));
+    const glyphs=b.glyphs.filter(g=>held.has(g));
+    need(glyphs.length,'请选择手里的字');
+    if(b.op==='keep')need(keepWords(glyphs),'这张还留在牌里');
+    else dropWords(glyphs);
     return
   }
   if(b.op==='emote'){
@@ -164,7 +225,14 @@ function move(r,i,b){
   }
   need(i===r.active,'请等待自己的回合');
   if(r.phase==='take'&&['draw','claim'].includes(b.op))return take(r,b.op==='claim');
-  if(['compose','discard'].includes(r.phase)&&b.op==='discard')return discard(r,b.tile);
+  if(['compose','discard'].includes(r.phase)&&b.op==='discard'){
+    if(b.drop){
+      const hand=r.hands[r.active];
+      const g=r.tiles?.[b.tile];
+      if(hand.includes(b.tile)&&g&&!gone.has(g)&&!(r.claim&&b.tile===r.got))dropWords([g]);
+    }
+    return discard(r,b.tile);
+  }
   need(r.phase==='compose'&&b.op==='propose');
   need(Array.isArray(b.ids)&&b.ids.length===8&&new Set(b.ids).size===8&&b.ids.every(x=>r.hands[i].includes(x)),'请排好全部八张牌');
   r.proposal={sentence:b.ids.map(x=>r.tiles[x]).join(''),note:String(b.note||'').slice(0,40),votes:{}};phase(r,'vote',20)
@@ -178,7 +246,7 @@ function view(r,i){
  const p=r.proposal;
  const glyph=id=>r.tiles?.[id];
  return {code:r.code,seat:i,phase:r.phase,stage:r.stage,round:r.round,active:r.active,until:r.until,limit:r.limit||0,
- bonus:r.phase==='discard'?r.bonus||0:0,waiting:clockSeats(r),lexicon:added.size,
+ bonus:r.phase==='discard'?r.bonus||0:0,waiting:clockSeats(r),lexicon:added.size,gone:[...gone],
  people:r.people.map(({name,ready,score,bot})=>({name,ready,score,bot:!!bot})),hand:(r.hands?.[i]||[]).map(id=>({id,g:glyph(id)})),
  counts:(r.hands||[]).map(h=>h.length),
  river:r.river?.map(glyph)||[],remaining:r.deck?.length??0,blocked:i===r.active&&r.claim?r.got:null,
@@ -223,7 +291,7 @@ export async function handle(req,res){
   }
   need(i>=0,'请先加入房间');r.last=Date.now();tick(r);
   if(b.op==='solo'){addBots(r);r.people.forEach(p=>p.ready=true);start(r)}
-  else if(b.op==='emote'||b.op==='words')move(r,i,b);
+  else if(b.op==='emote'||b.op==='words'||b.op==='drop'||b.op==='keep')move(r,i,b);
   else if(b.op&&!['create','join'].includes(b.op)){need(b.stage===r.stage);move(r,i,b)}
   runBots(r);
   send(200,view(r,i))

@@ -11,9 +11,31 @@ h1,h2,h3{font-family:"Songti SC","STSong","Noto Serif SC",serif;font-weight:650}
 h1{margin:0;font-size:26px}
 h2{margin:0 0 8px;font-size:28px}
 p{margin:6px 0;line-height:1.55}
-#app{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;transform-origin:0 0}
+#app{position:relative;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;transform-origin:0 0}
+#app.playing{grid-template-rows:auto minmax(0,1fr) auto}
 header,#dock{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
 header{padding-top:max(8px,env(safe-area-inset-top));background:#14362e}
+#app.playing header{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:4px}
+#app.playing h1{font-size:18px}
+#app.playing #top{flex:1 1 auto;min-width:0}
+#app.playing #clock,#app.playing #msg{margin:0;font-size:12px}
+#rail{display:none}
+#app.playing #main{margin-right:78px}
+#app.playing #rail{display:flex;flex-direction:column;gap:6px;position:absolute;z-index:4;top:46px;right:0;bottom:22dvh;width:78px;padding:6px 4px 8px 8px;overflow:visible;background:#102e27f2;pointer-events:none}
+#app.playing #rail>*{pointer-events:auto}
+#app.playing #board{display:flex;flex-direction:column;gap:4px;margin:0;flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#app.playing #board div{padding:3px 2px}
+#app.playing #board img.avatar{width:24px;height:30px}
+#app.playing #board b{font-size:11px}
+#app.playing #sideMore{flex:none}
+#app.playing #sideMore summary{list-style:none;cursor:pointer;background:#2c5648;color:#f4ead1;border-radius:10px;min-height:36px;padding:8px 4px;text-align:center;font-size:13px;font-weight:650}
+#app.playing #sideMore summary::-webkit-details-marker{display:none}
+#app.playing #emote{position:sticky;top:0;z-index:2;flex:none;min-height:40px;padding:6px 4px;font-size:14px}
+#app.playing #emoteBox{position:absolute;right:86px;top:0;width:min(250px,calc(100vw - 100px));max-height:min(46dvh,360px);overflow:auto;padding:8px;border-radius:12px;background:#14362ef5;box-shadow:0 8px 24px #0008}
+#app.playing #lexicon{flex-direction:column;margin:0}
+#app.playing #lexicon input,#app.playing #lexicon button{width:100%;min-height:40px;padding:8px;font-size:13px}
+#app.playing #tools{flex-direction:column}
+#app.playing #tools button{width:100%;min-height:40px;padding:6px;font-size:12px}
 #top{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #top #emote{min-height:36px;padding:6px 10px;white-space:nowrap}
 #room,#clock,#hint,#msg{color:#d7deca}
@@ -47,7 +69,12 @@ header{padding-top:max(8px,env(safe-area-inset-top));background:#14362e}
 #stage{position:absolute;inset:0}
 #stage canvas{width:100%;height:100%;display:block;touch-action:none}
 #dock{background:linear-gradient(#14362ef2,#102e27 28px);padding-bottom:max(10px,env(safe-area-inset-bottom));max-height:40dvh;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#app.playing #dock{max-height:22dvh}
+#app.playing #hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#farewell,#cap{color:#ffce89;font-size:13px;margin:2px 0}
+#app.playing #cap{font-size:11px}
 #status{font-family:"Songti SC","STSong",serif;font-size:20px;margin:2px 0}
+#app.playing #status{font-size:18px}
 #sentence{font-family:"Songti SC","STSong","Noto Serif SC",serif;font-size:22px;letter-spacing:.08em;min-height:1.2em}
 #detail.reveal{font-family:"Songti SC","STSong","Noto Serif SC",serif;font-size:26px;letter-spacing:.06em}
 #actions,#tools,#editor{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -59,7 +86,7 @@ header{padding-top:max(8px,env(safe-area-inset-top));background:#14362e}
 .fly{position:absolute;left:var(--sx);top:var(--sy);z-index:5;width:max-content;max-width:78%;transform:translate(-50%,-50%) scale(.4);animation:taunt 2.6s ease-in-out forwards;text-align:center;filter:drop-shadow(0 8px 8px rgba(0,0,0,.35))}
 .fly em{display:flex;justify-content:center;align-items:center;gap:6px;font-style:normal}
 .fly em img{width:28px;height:34px;border-radius:4px;background:#f7f0df}
-.fly b{display:block;font-size:56px;line-height:1;animation:wiggle .35s linear 6}
+.fly b{display:block;font-size:42px;line-height:1;animation:wiggle .35s linear 6}
 .fly.laugh b{animation:wiggle .18s linear 8}
 .fly.slide b{animation:slide .4s ease-in-out 3}
 .fly.boing b{animation:boing .45s ease-in-out 3}
@@ -68,6 +95,7 @@ header{padding-top:max(8px,env(safe-area-inset-top));background:#14362e}
 .fly.soft b{animation:soft .8s ease-in-out 2}
 .fly.whoosh b{animation:whoosh .35s ease-in 3}
 .fly.bye b{animation:bye .45s ease-in-out 3}
+.fly.plop b,.fly.plop2 b,.fly.plop3 b{animation:plop .38s ease-in 4}
 .fly span{display:inline-block;margin-top:4px;background:#fff6df;color:#24372e;border-radius:999px;padding:4px 10px;font-size:14px;font-weight:700;white-space:nowrap}
 .fly .spark{position:absolute;left:50%;top:42%;width:8px;height:8px;margin:-4px;border-radius:50%;background:#f0b96b;animation:spark .8s ease-out forwards}
 .ring{position:absolute;left:var(--tx);top:var(--ty);width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid #fff6df;border-radius:50%;animation:ring .7s ease-out forwards}
@@ -80,6 +108,7 @@ header{padding-top:max(8px,env(safe-area-inset-top));background:#14362e}
 @keyframes soft{50%{transform:scale(1.15)}}
 @keyframes whoosh{to{transform:translateX(18px) scaleX(1.3)}}
 @keyframes bye{50%{transform:rotate(25deg)}}
+@keyframes plop{40%{transform:translateY(10px) scale(1.25,.72)}70%{transform:translateY(-8px) scale(.86,1.18)}}
 @keyframes spark{to{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}}
 @keyframes ring{to{transform:scale(7);opacity:0}}
 #emoteBox{margin-top:8px}
@@ -87,6 +116,8 @@ header{padding-top:max(8px,env(safe-area-inset-top));background:#14362e}
 #emoteTargets,#emoteFaces{display:flex;flex-wrap:wrap;gap:6px}
 #emoteTargets button{display:flex;align-items:center;gap:6px}
 #emoteTargets img{width:22px;height:28px;border-radius:3px;background:#f7f0df}
-#emoteFaces button{min-width:72px;background:#fff6df}
+#emoteFaces button{min-width:68px;min-height:52px;padding:6px 8px;background:#fff6df;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+#emoteFaces button b{font-size:20px;line-height:1.1;font-weight:400}
+#emoteFaces button small{font-size:12px;line-height:1.2;color:#24372e}
 #emoteTargets .picked{outline:2px solid #f0b96b}
 [hidden]{display:none!important}

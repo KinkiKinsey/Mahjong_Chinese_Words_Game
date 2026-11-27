@@ -24,7 +24,7 @@ function basisQuat(zAxis, upHint) {
 }
 
 function rackSlots(rel, n) {
-  const gap = n > 8 ? 0.46 : 0.5;
+  const gap = n > 8 ? 0.48 : 0.54;
   const span = Math.max(0, n - 1) * gap;
   const seat = SEATS[rel];
   const tangent = new THREE.Vector3(seat.out.z, 0, -seat.out.x);
@@ -94,7 +94,7 @@ function sentenceSlots(n) {
 
 export function createTable(canvas, hooks) {
   const phone = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
-  const renderer = new THREE.WebGLRenderer({canvas, antialias: !phone, alpha: false, powerPreference: 'high-performance'});
+  const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false, powerPreference: 'high-performance'});
   renderer.setClearColor(0x102e27, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -380,9 +380,10 @@ export function createTable(canvas, hooks) {
       const tile = state.hand.find(item => item.id === id);
       if (!tile || !mineSlots[i]) return;
       const pos = mineSlots[i].clone();
+      const leaving = new Set([...(state.gone || []), ...(local.dropPick || [])]);
       if (id === local.pending) pos.set(0, 0.66, 1.05);
-      else if (id === local.selected) pos.y += 0.16;
-      records.push({key: 'mine:' + id, glyph: tile.g, pos, quat: mineQuat, scale: 1, action: 'tile', id});
+      else if (id === local.selected || leaving.has(tile.g)) pos.y += leaving.has(tile.g) ? 0.2 : 0.16;
+      records.push({key: 'mine:' + id, glyph: tile.g, pos, quat: mineQuat, scale: 1.08, action: 'tile', id});
     });
 
     for (let seat = 0; seat < 4; seat++) {
@@ -454,9 +455,10 @@ export function createTable(canvas, hooks) {
     if (labelKey !== api.labelKey) {
       clearLabels();
       for (let seat = 0; seat < 4; seat++) {
+        if (seat === state.seat) continue;
         const rel = (seat - state.seat + 4) % 4;
         const person = state.people[seat];
-        const text = person ? person.name + (seat === state.seat ? '（我）' : '') : '空位';
+        const text = person ? person.name : '空位';
         addLabel(text, rel, live && seat === state.active);
         if (person) addAvatar(seat, rel);
       }
@@ -480,21 +482,24 @@ export function createTable(canvas, hooks) {
     const parent = canvas.parentElement;
     const width = Math.max(1, parent.clientWidth);
     const height = Math.max(1, parent.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, api.phone ? 1.5 : 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     api.dirty = true;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
-    if (camera.aspect < 0.75) {
-      camera.fov = 60;
-      camera.position.set(0, 8.8, 7.5);
-    } else if (camera.aspect < 1.15) {
-      camera.fov = 50;
-      camera.position.set(0, 7.8, 7.5);
+    if (camera.aspect < 0.9) {
+      const half = 28 * Math.PI / 180;
+      camera.fov = Math.min(74, 2 * Math.atan(Math.tan(half) / Math.max(0.45, camera.aspect)) * 180 / Math.PI);
+      camera.position.set(0, 3.65, 6.7);
+      camera.lookAt(0, 0.5, 2.2);
+    } else if (camera.aspect < 1.25) {
+      camera.fov = 44;
+      camera.position.set(0, 4.7, 6.55);
+      camera.lookAt(0, 0.28, 0.95);
     } else {
-      camera.fov = 38;
-      camera.position.set(0, 6.6, 8.4);
+      camera.fov = 40;
+      camera.position.set(0, 5.1, 6.85);
+      camera.lookAt(0, 0.2, 0.55);
     }
-    camera.lookAt(0, 0.15, 0.05);
     camera.updateProjectionMatrix();
   }
 
@@ -559,7 +564,7 @@ export function createTable(canvas, hooks) {
     api.dragPoint = null;
     api.previewOrder = null;
     const hit = rayHit(event);
-    if (hit?.userData.action === 'tile' && myTurn() && ['compose', 'discard'].includes(api.state?.phase)) {
+    if (hit?.userData.action === 'tile' && !api.local?.dropMode && myTurn() && ['compose', 'discard'].includes(api.state?.phase)) {
       api.dragging = true;
       api.pointerId = event.pointerId;
       api.dragId = hit.userData.tileId;
@@ -607,7 +612,8 @@ export function createTable(canvas, hooks) {
     const hit = api.downHit;
     api.downHit = null;
     if (!hit || moved > 18) return;
-    if (hit.userData.action === 'draw') hooks.onDraw();
+    if (hit.userData.action === 'tile') hooks.onSelect(hit.userData.tileId);
+    else if (hit.userData.action === 'draw') hooks.onDraw();
     else if (hit.userData.action === 'claim') hooks.onClaim();
   }
 
@@ -684,19 +690,19 @@ export function createTable(canvas, hooks) {
 
 function faceTexture(glyph, anisotropy) {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 320;
+  canvas.width = 384;
+  canvas.height = 480;
   const pen = canvas.getContext('2d');
   pen.fillStyle = '#f7f1e6';
-  pen.fillRect(0, 0, 256, 320);
+  pen.fillRect(0, 0, 384, 480);
   pen.strokeStyle = '#e4d7c0';
-  pen.lineWidth = 12;
-  pen.strokeRect(10, 10, 236, 300);
+  pen.lineWidth = 16;
+  pen.strokeRect(14, 14, 356, 452);
   pen.fillStyle = '#2a2118';
-  pen.font = '700 176px "Songti SC","STSong","Source Han Serif SC","Noto Serif SC","PingFang SC","Microsoft YaHei",serif';
+  pen.font = '700 268px "Songti SC","STSong","Source Han Serif SC","Noto Serif SC","PingFang SC","Microsoft YaHei",serif';
   pen.textAlign = 'center';
   pen.textBaseline = 'middle';
-  pen.fillText(glyph, 128, 168);
+  pen.fillText(glyph, 192, 250);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = anisotropy;

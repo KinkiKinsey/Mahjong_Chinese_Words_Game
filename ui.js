@@ -22,9 +22,19 @@ const faces = [
   ['huole', '火了', '🔥', 'whoosh'],
   ['chonga', '冲啊', '💨', 'whoosh'],
   ['xiaci', '下次再来', '👋', 'bye'],
-  ['wenle', '这把稳了', '👑', 'chime']
+  ['wenle', '这把稳了', '👑', 'chime'],
+  ['shit', '一坨屎', '💩', 'plop'],
+  ['shit2', '两坨屎', '💩💩', 'plop2'],
+  ['shit3', '三坨屎', '💩💩💩', 'plop3'],
+  ['chou', '臭了', '🤢', 'sigh'],
+  ['la', '拉了', '🚽', 'plop'],
+  ['pen', '喷了', '💦', 'whoosh'],
+  ['liekai', '裂开', '😵', 'boing'],
+  ['goutou', '狗头', '🐶', 'laugh'],
+  ['chigua', '吃瓜', '🍉', 'slide']
 ];
-let state = null, order = [], selected = null, pendingDiscard = null, busy = false, signature = '', table = null, emoteTo = null, seenEmote = 0;
+let state = null, order = [], selected = null, pendingDiscard = null, busy = false, signature = '', table = null, emoteTo = null, seenEmote = 0, dropMode = false;
+const dropPick = new Set();
 const codeFromLink = new URLSearchParams(location.search).get('room');
 el('code').value = codeFromLink || '';
 el('nick').value = localStorage.nick || '';
@@ -66,6 +76,8 @@ function reconcile(hand) {
   order = kept;
   if (selected != null && !has.has(selected)) selected = null;
   if (pendingDiscard != null && !has.has(pendingDiscard)) pendingDiscard = null;
+  const held = new Set((hand || []).map(tile => tile.g));
+  for (const glyph of dropPick) if (!held.has(glyph)) dropPick.delete(glyph);
 }
 
 function update(next) {
@@ -119,7 +131,15 @@ function ensureTable() {
         act('claim');
       },
       onSelect(id) {
-        if (!state?.hand.some(tile => tile.id === id)) return;
+        const tile = state?.hand.find(item => item.id === id);
+        if (!tile) return;
+        if (dropMode) {
+          if (dropPick.has(tile.g)) dropPick.delete(tile.g);
+          else dropPick.add(tile.g);
+          pendingDiscard = null;
+          paint();
+          return;
+        }
         selected = selected === id ? null : id;
         pendingDiscard = null;
         paint();
@@ -162,6 +182,7 @@ function paint() {
   el('booting').hidden = true;
   el('stage').hidden = false;
   el('dock').hidden = false;
+  el('app').classList.add('playing');
   el('room').textContent = '房号 ' + s.code;
   const titles = {
     lobby: `等待入座 · ${s.people.length}/4`,
@@ -186,7 +207,15 @@ function paint() {
     finished: '四局已完。分数高的人获胜，相同则并列。'
   };
   el('status').textContent = titles[s.phase] || '';
-  el('hint').textContent = hints[s.phase] || '';
+  el('hint').textContent = dropMode
+    ? (dropPick.size ? `已选 ${[...dropPick].join('')}。这一局还能打。没人拿走，就下一局永久再见。` : '点手里的字，可以多选。这一局的牌还在。')
+    : (hints[s.phase] || '');
+  const farewell = el('farewell');
+  if (s.gone?.length) {
+    farewell.hidden = false;
+    const shown = s.gone.slice(0, 12).join('');
+    farewell.textContent = `下一局不见：${shown}${s.gone.length > 12 ? '…' : ''}`;
+  } else farewell.hidden = true;
   el('emote').hidden = false;
   const board = el('board');
   board.replaceChildren();
@@ -244,6 +273,27 @@ function paint() {
     } else actions.append(button(mine ? '等待朋友评审' : '已投票', () => {}, true));
   }
   const canDrop = mine && ['compose', 'discard'].includes(s.phase);
+  const liveHand = s.hand?.length && !['lobby', 'finished'].includes(s.phase);
+  if (liveHand) {
+    actions.append(button(dropMode ? '取消删字' : '删字', () => {
+      dropMode = !dropMode;
+      selected = null;
+      pendingDiscard = null;
+      if (!dropMode) dropPick.clear();
+      paint();
+    }));
+  }
+  if (dropMode) {
+    const picked = [...dropPick];
+    actions.append(button(picked.length ? `下一局删掉「${picked.join('')}」` : '点选要删的字', async () => {
+      if (!picked.length) return;
+      const next = await act('drop', {glyphs: picked});
+      if (!next) return;
+      dropPick.clear();
+      dropMode = false;
+      el('msg').textContent = `「${picked.join('')}」下一局永久再见。有人拿走还会留下。`;
+    }, !picked.length));
+  }
   if (canDrop && pendingDiscard != null) {
     const glyph = s.hand.find(tile => tile.id === pendingDiscard)?.g || '';
     actions.append(button('确认打出「' + glyph + '」', () => act('discard', {tile: pendingDiscard})));
@@ -258,6 +308,21 @@ function paint() {
       }
       act('discard', {tile: selected});
     }, blocked));
+    if (!blocked) actions.append(button('丢掉「' + glyph + '」', () => act('discard', {tile: selected, drop: true})));
+  }
+  if (!dropMode && selected != null && liveHand) {
+    const glyph = s.hand.find(tile => tile.id === selected)?.g || '';
+    if (glyph && s.gone?.includes(glyph)) {
+      actions.append(button('留下「' + glyph + '」', async () => {
+        const next = await act('keep', {glyphs: [glyph]});
+        if (next) el('msg').textContent = `「${glyph}」还留在牌里。`;
+      }));
+    } else if (glyph) {
+      actions.append(button('下一局删「' + glyph + '」', async () => {
+        const next = await act('drop', {glyphs: [glyph]});
+        if (next) el('msg').textContent = `「${glyph}」下一局永久再见。有人拿走还会留下。`;
+      }));
+    }
   }
   if (['vote', 'ended', 'finished'].includes(s.phase) && s.sentence) {
     el('sentence').textContent = s.sentence;
@@ -292,7 +357,7 @@ function paint() {
   el('propose').disabled = !(editing && order.length === 8 && pendingDiscard == null);
   el('home').hidden = s.phase !== 'finished';
   ensureTable();
-  table?.sync(s, {order, selected, pending: pendingDiscard});
+  table?.sync(s, {order, selected, pending: pendingDiscard, dropMode, dropPick: [...dropPick]});
   clock();
   renderEmotes(s);
   playEmote(s);
@@ -326,14 +391,22 @@ function renderEmotes(s) {
   const grid = el('emoteFaces');
   if (grid.childElementCount) return;
   for (const [id, name, glyph] of faces) {
-    grid.append(button(glyph + ' ' + name, () => {
+    const node = document.createElement('button');
+    node.type = 'button';
+    const mark = document.createElement('b');
+    mark.textContent = glyph;
+    const label = document.createElement('small');
+    label.textContent = name;
+    node.append(mark, label);
+    node.onclick = () => {
       pokeAudio();
       if (emoteTo == null) {
         el('msg').textContent = '先选一个对手';
         return;
       }
       act('emote', {to: emoteTo, face: id});
-    }));
+    };
+    grid.append(node);
   }
 }
 
@@ -443,6 +516,12 @@ function joke(kind) {
   } else if (kind === 'bye') {
     blip(ctx, 392, t, 0.12, 'triangle', 0.04);
     blip(ctx, 330, t + 0.14, 0.2, 'triangle', 0.035);
+  } else if (kind.startsWith('plop')) {
+    const n = kind === 'plop3' ? 3 : kind === 'plop2' ? 2 : 1;
+    for (let i = 0; i < n; i++) {
+      const osc = blip(ctx, 150 - i * 22, t + i * 0.13, 0.16, 'sine', 0.08);
+      osc.frequency.exponentialRampToValueAtTime(55, t + i * 0.13 + 0.14);
+    }
   } else {
     const rate = ctx.sampleRate;
     const length = Math.floor(rate * 0.22);
@@ -544,10 +623,12 @@ el('addWord').onclick = async () => {
     return;
   }
   const before = state?.lexicon || 0;
+  const beforeGone = state?.gone?.length || 0;
   const next = await act('words', {text});
   if (!next) return;
   el('word').value = '';
-  el('msg').textContent = next.lexicon > before ? `加了 ${next.lexicon - before} 个字，下一局进牌堆。` : '这些字已经在词库里。';
+  if ((next.gone?.length || 0) < beforeGone) el('msg').textContent = '这些字回到下一局了。';
+  else el('msg').textContent = next.lexicon > before ? `加了 ${next.lexicon - before} 个字，下一局进牌堆。每种最多四张。` : '这些字已经在词库里。';
 };
 el('word').addEventListener('keydown', event => {
   if (event.key === 'Enter') el('addWord').click();
@@ -573,6 +654,7 @@ async function poll(code) {
     else {
       el('booting').hidden = true;
       el('entry').hidden = false;
+      el('app').classList.remove('playing');
       el('msg').textContent = error.message;
     }
   } finally {
