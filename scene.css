@@ -1,0 +1,82 @@
+/* Artwork stays behind the hand. Buttons and tiles do not move when the island changes. */
+#app{--scene-art:url(/scenes/stage.jpg);--accent:#ffcd86}
+#app[data-scene=plain]{--scene-art:url(/scenes/plain.jpg);--accent:#8cdec8}
+#app[data-scene=volcano]{--scene-art:url(/scenes/volcano.jpg);--accent:#ffb887}
+#app[data-scene=lie]{--scene-art:url(/scenes/lie.jpg);--accent:#ddbaff}
+#app[data-scene=night]{--scene-art:url(/scenes/night.jpg);--accent:#bdcafa}
+#app[data-scene=swap]{--scene-art:url(/scenes/swap.jpg);--accent:#ffdc92}
+#app:not(.playing) #main{background:linear-gradient(90deg,#1b141bf0 0%,#1b141ba8 12%,transparent 30%),url(/cast/login.png) right center/cover no-repeat}
+@media (max-width:520px){
+ #app:not(.playing) #main{background:linear-gradient(0deg,#1b141b 0%,#1b141b00 46%),url(/cast/login.png) right top/cover no-repeat}
+}
+#app.playing[data-scene]:not([data-scene=""]) #stage{isolation:isolate;background:linear-gradient(180deg,#111b2f66 8%,#101b2e18 42%,#101b2ee6),var(--scene-art) center/cover}
+#app[data-island=volcano] .flat-seat{background:#3a1c18}
+#app[data-island=volcano] #flatRiver{box-shadow:0 0 28px #ff6a2a66;border-bottom:2px solid #ffb15a}
+#app[data-island=volcano] .flat-seat.live{outline-color:#ffb15a}
+#app[data-island=lie] .flat-seat{background:#2a2038}
+#app[data-island=lie] #flatRiver{box-shadow:0 0 28px #b07bff66;border-bottom:2px solid #ddbaff}
+#app[data-island=lie] .flat-seat.live{outline-color:#ddbaff}
+#app[data-island=night] .flat-seat{background:#141a2c}
+#app[data-island=night] #flatRiver{box-shadow:0 0 18px #6a7ab066;border-bottom:2px solid #bdcafa}
+#app[data-island=night] .flat-seat.live{outline-color:#bdcafa}
+#app[data-island=swap] .flat-seat{background:#143028}
+#app[data-island=swap] #flatRiver{box-shadow:0 0 24px #ffdc9266;border-bottom:2px solid #ffdc92}
+#app[data-island=swap] .flat-seat.live{outline-color:#ffdc92}
+#app[data-island=plain] #flatRiver{box-shadow:0 0 18px #8cdec855;border-bottom:2px solid #8cdec8}
+#app[data-scene=stage] #dock:has(#cast:not([hidden])){background:#1b141b;border-top:1px solid #e7c791}
+#entryCast{margin:8px 0 0;color:#fff2d8}
+#entryCast summary{cursor:pointer;min-height:44px;padding:10px 0}
+#entryRoles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#entryRoles button{min-height:44px;padding:4px;background:#172331;color:#fff3db;border:0;border-radius:8px}
+#entryRoles button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:-2px}
+#entryRoles .cast-face{height:58px;margin-bottom:4px}
+
+#tarot{margin:0 0 8px;color:#fff4d9}
+#tarotTitle{margin:0 0 6px;font-size:14px}
+#tarotRow{position:relative;height:158px}
+.tarot-card{position:absolute;width:30%;min-width:96px;min-height:112px;padding:8px 4px;border:0;border-radius:12px;background:
+  radial-gradient(circle at 50% 42%, transparent 26%, #ffdc9288 27%, transparent 31%),
+  linear-gradient(165deg,#2a4258,#121c2c);color:#fff4d9;box-shadow:inset 0 0 0 2px #ffdc92}
+.tarot-card.dealt{animation:cardIn .42s ease}
+@keyframes cardIn{from{opacity:0;translate:0 28px}to{opacity:1;translate:0 0}}
+.tarot-card small{display:block;margin-top:6px;font-size:12px;letter-spacing:.12em}
+#tarotPass{width:100%;min-height:44px;margin-top:8px}
+
+#rack .tile.phantom{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:2px 0;background:#241733;color:#fff4d9;box-shadow:0 0 0 2px #c9a6ff,0 0 14px #b07bff}
+#rack .tile.phantom.blank{animation:phantomPulse 1.1s ease-in-out infinite}
+#rack .tile.phantom .fake{font-size:22px;line-height:1;border-bottom:1px solid #c9a6ff}
+#rack .tile.phantom .truth{font-size:11px;line-height:1.1;color:#eadcff}
+#rack .tile.phantom input{width:100%;min-height:28px;border:0;background:transparent;color:#fff4d9;text-align:center;font:700 22px inherit;padding:0}
+#rack .tile.ember{box-shadow:0 0 0 2px #ffb15a,0 0 16px #ff6a2a}
+#flatSeats.reshuffle{animation:reshuffle .35s ease}
+.flat-seat .power{color:#ffdc92}
+
+#fxLayer{position:fixed;inset:0;z-index:30;pointer-events:none}
+.burn-card,.verdict,.power-card{position:absolute;left:50%;top:34%;transform:translate(-50%,-50%);text-align:center}
+.burn-card{min-width:96px;min-height:128px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#2a120ee6;color:#ffe0c2;border:2px solid #ffb15a;border-radius:12px;box-shadow:0 0 28px #ff6a2a}
+.burn-card b{font-size:52px;line-height:1}
+.burn-card small{margin-top:4px;letter-spacing:.14em}
+.burn-card.ash{animation:burnUp .7s ease-in forwards}
+.burn-card.arrive{animation:arrive .45s ease-out}
+.verdict b{display:grid;place-items:center;width:112px;height:112px;margin:0 auto;border-radius:50%;font-size:68px;background:#101c25ee}
+.verdict.cross b{color:#e6c4ff;box-shadow:0 0 0 6px #9b6dff,0 0 28px #9b6dff}
+.verdict.check b{color:#77dec4;box-shadow:0 0 0 6px #77dec4}
+.verdict small,.power-card small{display:block;margin-top:8px;color:#fff4d9;font-size:16px}
+.power-card{min-width:120px;padding:16px 18px;background:#14281fe6;color:#fff4d9;border:2px solid #ffdc92;border-radius:12px}
+.power-card b{font-size:28px}
+.shard{position:absolute;left:50%;top:36%;font-size:36px;color:#e6d0ff}
+@keyframes phantomPulse{50%{box-shadow:0 0 0 2px #e4d0ff,0 0 18px #d7b6ff}}
+@keyframes burnUp{to{transform:translate(-50%,-80%) scale(.55);filter:blur(1px);opacity:0}}
+@keyframes arrive{from{transform:translate(-50%,-30%) scale(1.2);opacity:0}to{transform:translate(-50%,-50%);opacity:1}}
+@keyframes reshuffle{from{transform:translateX(14px);opacity:.35}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){
+  #rack .tile.phantom.blank,#flatSeats.reshuffle,.burn-card.ash,.burn-card.arrive{animation:none}
+}
+#handList{background:transparent;color:#fff1d5;border:1px solid #756e59;border-radius:8px;min-height:44px;padding:4px 12px}
+@media(max-width:819px) and (min-height:521px){
+ #app.playing:not(.flat) #rail{padding-block:2px}
+ #app.playing:not(.flat) #board .cast-face{width:28px;height:32px;flex:0 0 auto;margin:auto}
+ #app.playing:not(.flat) #board b{font-size:14px}
+ #app.playing:not(.flat) #dock{max-height:42dvh;overflow:auto}
+ #app.playing:not(.flat) #scene p{margin-block:2px}
+}

@@ -1,12 +1,13 @@
 (() => {
- const tracks = ['lantern', 'teahouse', 'showdown'];
  const prefs = JSON.parse(localStorage.getItem('tableSoundPrefs') || '{}');
- const picker = document.querySelector('#musicPick');
- const fx = document.querySelector('#tileSounds');
- if (!picker || !fx) return;
- picker.value = ['auto', 'off', ...tracks].includes(prefs.track) ? prefs.track : 'auto';
- fx.checked = prefs.fx !== false;
- let ctx, loop, active = '', desired = '', phase = 'lobby', meld = false, request = 0;
+ const toggle = document.querySelector('#soundToggle');
+ if (!toggle) return;
+ let muted = prefs.muted === true || prefs.track === 'off';
+ let ctx, phase = 'lobby', meld = false, island = '', request = 0, atTable = false, unlocked = false;
+ const musicEl = new Audio();
+ musicEl.loop = true;
+ musicEl.preload = 'none';
+ musicEl.volume = 0.22;
  const cache = new Map();
  function buffer(key) {
   if (!cache.has(key)) cache.set(key, fetch('/audio/' + key + '.wav').then(response => {
@@ -29,51 +30,47 @@
   source.start();
   return source;
  }
- function track() {
-  if (picker.value !== 'auto') return picker.value;
-  if (phase === 'lobby') return 'lantern';
-  if (phase === 'vote' && !meld) return 'showdown';
-  return 'teahouse';
+ function paintToggle() {
+  toggle.textContent = muted ? '静音' : '声音';
+  toggle.setAttribute('aria-pressed', muted ? 'false' : 'true');
  }
- async function music() {
+ function track() {
+  if (muted) return 'off';
+  if (!atTable) return 'login';
+  if (['lobby', 'ended', 'finished'].includes(phase)) return 'lobby';
+  if (island === 'volcano') return 'volcano';
+  if (island === 'lie') return 'lie';
+  if (island === 'night') return 'night';
+  if (island === 'swap') return 'swap';
+  if (phase === 'vote' && !meld) return 'showdown';
+  return 'plain';
+ }
+ function music() {
   const key = track();
-  if (!ctx || ctx.state !== 'running' || document.hidden || key === 'off') {
-   request++;
-   desired = '';
-   loop?.stop();
-   loop = null;
-   active = '';
+  if (!unlocked || document.hidden || key === 'off') {
+   musicEl.pause();
    return;
   }
-  if (key === active || key === desired) {
-   if (key === active && desired !== key) { request++; desired = key; }
-   return;
+  if (musicEl.dataset.key !== key) {
+   musicEl.src = '/audio/' + key + '.wav';
+   musicEl.dataset.key = key;
   }
-  desired = key;
-  const turn = ++request;
-  try {
-   const bytes = await buffer(key);
-   if (turn !== request) return;
-   loop?.stop();
-   loop = play(bytes, true, 0.19);
-   active = key;
-  } catch {
-   if (turn === request) desired = '';
-  }
+  musicEl.play().catch(() => {});
  }
  async function effect(key) {
-  if (!ctx || ctx.state !== 'running' || !fx.checked || document.hidden) return;
+  if (muted || !ctx || ctx.state !== 'running' || document.hidden) return;
   try {
    const bytes = await buffer(key);
-   if (!document.hidden && fx.checked) play(bytes, false, 0.45);
+   if (!document.hidden && !muted) play(bytes, false, 0.45);
   } catch {}
  }
  function gesture() {
+  unlocked = true;
   try {
    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
-   if (ctx.state !== 'running') ctx.resume().then(music).catch(() => {});
-   else music();
+   if (ctx.state !== 'running') ctx.resume().catch(() => {});
   } catch {}
+  music();
  }
  document.addEventListener('pointerdown', gesture, {passive: true});
  document.addEventListener('keydown', gesture);
@@ -83,12 +80,19 @@
   else music();
  });
  function save() {
-  localStorage.setItem('tableSoundPrefs', JSON.stringify({track: picker.value, fx: fx.checked}));
+  localStorage.setItem('tableSoundPrefs', JSON.stringify({muted}));
+  paintToggle();
   music();
  }
- picker.onchange = fx.onchange = save;
+ toggle.onclick = () => {
+  muted = !muted;
+  save();
+ };
+ paintToggle();
  function transition(old, next) {
+  atTable = true;
   phase = next.phase || 'lobby';
+  island = next.island || '';
   meld = phase === 'vote' && !!next.meld;
   music();
   if (!old) { effect('join'); return; }
@@ -105,5 +109,10 @@
   else if (next.phase === 'compose') effect(next.remaining < old.remaining ? 'draw' : 'claim');
   else if (next.phase === 'take') effect('discard');
  }
- window.tableAudio = {effect, transition};
+ window.tableAudio = {effect, transition, gate() {
+  atTable = false;
+  phase = 'lobby';
+  island = '';
+  music();
+ }};
 })();

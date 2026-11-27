@@ -3,86 +3,128 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#102e27">
-<title>文字麻将 · 好友桌</title>
+<meta name="theme-color" content="#1b141b">
+<title>五岛失约 · 文字麻将</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/scene.css">
 </head>
 <body>
 <div id="app">
   <header>
     <div id="top"><h1>文字麻将</h1><span id="room"></span>
-      <details id="soundPrefs">
-        <summary>声音</summary>
-        <label>背景音乐 <select id="musicPick">
-          <option value="auto">随牌局切换</option>
-          <option value="lantern">灯下等牌</option>
-          <option value="teahouse">茶馆甩牌</option>
-          <option value="showdown">八字要胡</option>
-          <option value="off">关闭音乐</option>
-        </select></label>
-        <label><input id="tileSounds" type="checkbox" checked> 操作音效</label>
-      </details>
+      <button id="help" type="button">玩法 ？</button>
+      <button id="soundToggle" type="button" aria-pressed="true">声音</button>
     </div>
     <p id="clock"></p>
     <p id="status"></p>
   </header>
   <p id="msg" role="status"></p>
   <div id="main">
-    <section id="entry">
-      <div class="gate">
-        <div class="mark" aria-hidden="true">字</div>
-        <h2>文字麻将</h2>
-        <p class="lede">点一下，坐上牌桌。</p>
-        <label class="nickline">称呼<input id="nick" maxlength="12" autocomplete="nickname" enterkeyhint="done" placeholder="牌友"></label>
-        <button id="solo" type="button"><span>开始</span><small>和三位机器人</small></button>
-        <div class="gate-row">
-          <button id="create" type="button">创建好友房</button>
-          <button id="joinOpen" type="button">加入房间</button>
-        </div>
-        <div id="joinBox" hidden>
-          <input id="code" inputmode="numeric" maxlength="6" enterkeyhint="go" placeholder="六位房号" aria-label="房号">
-          <button id="join" type="button">进入</button>
-        </div>
+    <section id="entry" aria-labelledby="heading">
+      <p class="kicker">文字麻将</p>
+      <h2 id="heading">五岛失约</h2>
+      <p class="quote">「明晚的奏乐，你们少了一个人。」</p>
+      <label for="nick">你的昵称</label>
+      <input id="nick" maxlength="12" autocomplete="nickname" enterkeyhint="done" placeholder="牌桌上怎么称呼你？">
+      <div id="joinBox" hidden>
+        <label for="code">六位房号</label>
+        <input id="code" inputmode="numeric" maxlength="6" enterkeyhint="go" placeholder="输入好友分享的房号" aria-label="房号">
+      </div>
+      <button class="main" id="create" type="button">创建好友房</button>
+      <div class="row">
+        <button id="joinOpen" type="button">加入房间</button>
+        <button id="solo" type="button">和机器人玩</button>
       </div>
     </section>
     <p id="booting" hidden>正在回到牌桌…</p>
-    <div id="stage" hidden><canvas id="felt"></canvas><div id="flys"></div></div>
+    <div id="stage" hidden><canvas id="felt"></canvas><div id="flys"></div>
+      <div id="flat" hidden>
+        <div id="flatSeats"></div>
+        <div id="flatRiver"></div>
+      </div>
+    </div>
   </div>
   <aside id="rail">
     <button id="emote" type="button" hidden>发表情</button>
     <div id="board"></div>
     <div id="emoteBox" hidden>
       <p id="emoteWho">先选一个对手</p>
-      <p id="emoteWhen">准备、打牌、认可时都能发。</p>
+      <p id="emoteWhen" hidden></p>
       <div id="emoteTargets"></div>
       <div id="emoteFaces"></div>
     </div>
     <details id="sideMore">
-      <summary>词库</summary>
-      <p id="cap">每种字最多四张。删掉的字，没人拿走就下一局再见。</p>
+      <summary>设置</summary>
+      <p id="playNote"></p>
+      <button id="rules" type="button">玩法</button>
+      <p id="cap">每种字最多四张。删掉的字，下一局不见。</p>
       <div id="lexicon">
         <input id="word" maxlength="40" placeholder="加字，下一局生效">
         <button id="addWord" type="button">加入词库</button>
+        <button id="lexDrop" type="button" hidden>删掉这张</button>
       </div>
       <div id="tools">
         <button id="invite" type="button">复制邀请链接</button>
-        <button id="home" type="button" hidden>再开一桌</button>
+        <button id="home" type="button">返回主页</button>
       </div>
     </details>
   </aside>
   <footer id="dock" hidden>
-    <p id="hint"></p>
+    <div id="flames" hidden></div>
+    <section id="cast" hidden></section>
+    <div id="scene" hidden></div>
+    <div id="tarot" hidden>
+      <p id="tarotTitle">抽一张能力</p>
+      <div id="tarotRow"></div>
+      <button id="tarotPass" type="button">不抽，直接摸牌</button>
+    </div>
+    <div id="rack" hidden></div>
+    <p id="hint" hidden></p>
     <p id="farewell" hidden></p>
-    <p id="sentence"></p>
-    <p id="detail"></p>
+    <p id="sentence" hidden></p>
+    <p id="detail" hidden></p>
     <div id="actions"></div>
     <div id="editor" hidden>
       <button id="propose" type="button">申请胡牌</button>
       <button id="clear" type="button">清空句子</button>
-      <input id="note" maxlength="40" placeholder="给朋友一句解释，不能另补字（选填）">
+      <input id="note" maxlength="40" hidden value="">
     </div>
   </footer>
 </div>
+<div id="poke" hidden>
+  <p id="pokeWho"></p>
+  <div id="pokeFaces"></div>
+  <button id="pokeMore" type="button">更多</button>
+</div>
+<p id="pokeLog" role="status"></p>
+<div id="deploy" hidden>
+  <p>进入战场</p>
+  <b>3</b>
+  <small></small>
+  <span>B 取消</span>
+</div>
+<div id="entrance" hidden>
+  <p>入场</p>
+  <b></b>
+</div>
+<dialog id="maskSheet">
+  <p class="mask-real">真 <b id="maskReal"></b></p>
+  <label>假<input id="maskFake" maxlength="1" enterkeyhint="done" aria-label="假字"></label>
+  <div class="mask-actions">
+    <button id="maskOk" type="button">确认写上</button>
+    <button id="maskCancel" type="button">先不写</button>
+  </div>
+</dialog>
+<dialog id="helpSheet">
+  <h2 id="helpTitle">玩法</h2>
+  <h3>现在可以做什么</h3>
+  <p id="helpNow"></p>
+  <h3>本岛怎么算分</h3>
+  <p id="helpScore"></p>
+  <h3>基础规则</h3>
+  <p id="helpBase">点头像发表情。准备、打牌、认可时都能发。摸一张，点手牌，再打出。八张排成一句，申请胡牌。两种认可就过。</p>
+  <p><button id="helpClose" type="button">返回</button></p>
+</dialog>
 <script type="importmap">
 {"imports":{"three":"/three.module.js"}}
 </script>

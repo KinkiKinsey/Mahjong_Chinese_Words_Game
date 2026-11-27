@@ -1,7 +1,8 @@
 import http from 'node:http';
 import {pathToFileURL} from 'node:url';
 import {randomInt,randomBytes} from 'node:crypto';
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync, createReadStream, statSync} from 'node:fs';
+import {normalizeMode, makeRoute, roundsIn, roleOk, ROLES, seedRound, beginTurn, afterDiscard, divertSentence, play as playIsland, voteDoubt, voteGuess, timeout as islandTimeout, present, botStep, islandAt} from './islands.js';
 
 const fileTypes={
  'index.html':'text/html; charset=utf-8',
@@ -10,12 +11,27 @@ const fileTypes={
  'table-audio.js':'text/javascript; charset=utf-8',
  'skin.js':'text/javascript; charset=utf-8',
  'style.css':'text/css; charset=utf-8',
- 'three.module.js':'text/javascript; charset=utf-8'
+ 'three.module.js':'text/javascript; charset=utf-8',
+ 'cast/artists.jpg':'image/jpeg',
+ 'cast/afei.jpg':'image/jpeg',
+ 'cast/qingxu.jpg':'image/jpeg',
+ 'cast/chengye.jpg':'image/jpeg',
+ 'cast/yinlv.jpg':'image/jpeg',
+ 'cast/afei-head.jpg':'image/jpeg',
+ 'cast/qingxu-head.jpg':'image/jpeg',
+ 'cast/chengye-head.jpg':'image/jpeg',
+ 'cast/yinlv-head.jpg':'image/jpeg',
+ 'cast/login.png':'image/png'
 };
-for(const clip of ['claim','deal','discard','draw','join','lantern','propose','ready','reject','showdown','sort','teahouse','win'])fileTypes['audio/'+clip+'.wav']='audio/wav';
+for(const clip of ['harbor','claim','deal','discard','draw','join','lantern','propose','ready','reject','showdown','sort','teahouse','win'])fileTypes['audio/'+clip+'.wav']='audio/wav';
+for(const island of ['plain','volcano','lie','night','swap','stage'])fileTypes['scenes/'+island+'.jpg']='image/jpeg';
+fileTypes['showroom.html']='text/html; charset=utf-8';
+fileTypes['island-stage.js']='text/javascript; charset=utf-8';
+fileTypes['scene.js']='text/javascript; charset=utf-8';
+fileTypes['scene.css']='text/css; charset=utf-8';
 const pages=Object.fromEntries(Object.keys(fileTypes).map(name=>[name,readFileSync(new URL(name,import.meta.url))]));
-const routes={'/':'index.html','/index.html':'index.html','/ui.js':'ui.js','/table.js':'table.js','/table-audio.js':'table-audio.js','/skin.js':'skin.js','/style.css':'style.css','/three.module.js':'three.module.js'};
-for(const name of Object.keys(fileTypes))if(name.endsWith('.wav'))routes['/'+name]=name;
+const routes={'/':'index.html','/index.html':'index.html','/ui.js':'ui.js','/table.js':'table.js','/table-audio.js':'table-audio.js','/skin.js':'skin.js','/style.css':'style.css','/three.module.js':'three.module.js','/cast/artists.jpg':'cast/artists.jpg'};
+for(const name of Object.keys(fileTypes))if(!Object.values(routes).includes(name))routes['/'+name]=name;
 const rooms=new Map();
 const base=[...'我的猫今天不上班你的狗明天要上班他的鱼今天想回家她的鸟明天要搬家我的猫半夜去买菜你的狗每天都做饭他的鱼半夜想唱歌她的鸟今天去看海'];
 const extra=JSON.parse(readFileSync(new URL('./glyphs-extra.json',import.meta.url),'utf8'));
@@ -39,7 +55,11 @@ function loadLexicon(){
 loadLexicon();
 export function useLexiconFile(file){lexiconFile=file;loadLexicon()}
 let nextDeck=null;
+let nextPhantom=null;
+let nextWall=null;
 export function useDeal(ids){nextDeck=ids.slice()}
+export function usePhantoms(ids){nextPhantom=ids.slice()}
+export function useWall(n){nextWall=n}
 function tally(skip){
   const seen=new Map();
   const list=[];
@@ -102,12 +122,17 @@ function rejectProposal(r){
   if(r.proposal?.meld){r.skipMeld=r.proposal.tile;r.proposal=null;phase(r,'take',15);return}
   phase(r,'discard',40,30)
 }
+function finish(r,text){
+  r.result=text;
+  phase(r,r.round>=roundsIn(r)?'finished':'ended');
+}
 function acceptProposal(r){
   if(r.proposal?.meld){
     const id=r.river.at(-1);
     if(id!==r.proposal.tile){r.proposal=null;phase(r,'take',15);return}
-    r.river.pop();r.hands[r.active].push(id);r.claim=true;r.got=id;keepWords([r.tiles[id]])
-  }
+    r.river.pop();r.hands[r.active].push(id);r.claim=true;r.got=id;keepWords([r.tiles[id]]);
+    if(r.phantom?.has(id)){r.phantom.delete(id);delete r.masks[id]}
+  }else if(divertSentence(r,phase)) return;
   end(r,r.active)
 }
 function start(r){
@@ -117,22 +142,36 @@ function start(r){
   const deck=rigged||tiles.map((_,i)=>i);
   if(!rigged)for(let i=deck.length-1;i>0;i--){const j=randomInt(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}
   Object.assign(r,{round:r.round+1,active:r.round%4,deck,claim:false,river:[],count:0,proposal:null,result:'',skipMeld:null,hands:r.people.map(()=>deck.splice(-7))});
-  r.people.forEach(p=>p.ready=false);phase(r,'take',15)
+  r.people.forEach(p=>p.ready=false);
+  const planted=nextPhantom;nextPhantom=null;
+  r.emote=null;
+  seedRound(r,planted);
+  if(nextWall!=null){while(r.deck.length>nextWall)r.ashes.push(r.deck.shift());nextWall=null}
+  beginTurn(r,phase)
 }
 function end(r,winner){
-  if(winner===null)r.result='流局';
-  else {
-    r.people[winner].score++;
-    const tag=r.proposal?.meld==='gang'?'杠':r.proposal?.meld==='peng'?'碰':'胡牌';
-    r.result=r.people[winner].name+' '+tag+' · '+r.proposal.sentence
-  }
-  phase(r,r.round===4?'finished':'ended');
+  if(winner===null)return finish(r,'流局');
+  r.people[winner].score++;
+  const tag=r.proposal?.meld==='gang'?'杠':r.proposal?.meld==='peng'?'碰':'胡牌';
+  finish(r,r.people[winner].name+' '+tag+' · '+r.proposal.sentence)
+}
+function rematch(r){
+  r.match=(r.match||1)+1;
+  r.round=0;
+  r.result='';
+  r.people.forEach(p=>{p.score=0});
+  if(r.mode==='tour')r.route=makeRoute('tour');
 }
 function take(r,claim){
   need(!claim||r.river.length,'没有可拿的弃字');
   if(!claim&&!r.deck.length)return end(r,null);
-  if(claim)keepWords([r.tiles[r.river.at(-1)]]);
-  r.skipMeld=null;r.got=claim?r.river.pop():r.deck.pop();r.claim=claim;r.hands[r.active].push(r.got);phase(r,'compose',45)
+  if(claim){
+    const id=r.river.at(-1);
+    keepWords([r.tiles[id]]);
+    if(r.phantom?.has(id)){r.phantom.delete(id);delete r.masks[id]}
+  }
+  r.skipMeld=null;r.got=claim?r.river.pop():r.deck.pop();r.claim=claim;r.hands[r.active].push(r.got);phase(r,'compose',45);
+  if(r.people[r.active]?.bot)r.beat=r.people[r.active].name+(claim?'拿了一张':'摸了一张')
 }
 function callMeld(r,kind){
   need(r.river.length,'没有可碰的字');
@@ -146,28 +185,44 @@ function callMeld(r,kind){
 }
 function discard(r,id){
   const hand=r.hands[r.active];need(hand.includes(id)&&!(r.claim&&id===r.got),'请选择其他可打出的牌');
+  need(!(r.phantom?.has(id)&&!r.masks?.[id]),'先给这张幻影牌写一个伪装字');
   hand.splice(hand.indexOf(id),1);r.river.push(id);r.proposal=null;
+  const face=r.phantom?.has(id)&&r.masks?.[id]?r.masks[id]:r.tiles[id];
+  if(r.people[r.active]?.bot)r.beat=r.people[r.active].name+'打出「'+face+'」';
   if(++r.count>=32||!r.deck.length)return end(r,null);
-  r.active=(r.active+1)%4;phase(r,'take',15)
+  if(afterDiscard(r,phase,finish))return;
+  r.active=(r.active+1)%4;beginTurn(r,phase)
 }
 function tick(r){
   if(!r.until||Date.now()<r.until)return;
+  if(islandTimeout(r,phase,finish))return;
   if(r.phase==='take')take(r,false);
   else if(r.phase==='vote')rejectProposal(r);
-  else discard(r,r.claim?Math.min(...r.hands[r.active].filter(i=>i!==r.got)):r.got)
+  else {
+    const id=r.claim?Math.min(...r.hands[r.active].filter(i=>i!==r.got)):r.got;
+    if(r.phantom?.has(id)&&!r.masks?.[id])r.masks[id]='伪';
+    discard(r,id)
+  }
 }
-const botNames=['机器人甲','机器人乙','机器人丙'];
 function addBots(r){
-  let n=r.people.filter(p=>p.bot).length;
+  const used=new Set(r.people.map(p=>p.role).filter(Boolean));
+  const free=ROLES.filter(role=>!used.has(role.id));
+  let n=0;
   while(r.people.length<4){
-    r.people.push({name:botNames[n]||'机器人',token:'bot:'+randomBytes(8).toString('hex'),bot:true,ready:false,score:0});
+    const role=free[n]||ROLES[n%ROLES.length];
+    r.people.push({name:role.name,token:'bot:'+randomBytes(8).toString('hex'),bot:true,ready:false,score:0,role:role.id,roleLock:!!r.wait});
     n++
   }
 }
 function botDiscard(r){
   const hand=r.hands[r.active],blocked=r.claim?r.got:null;
+  for(const id of hand)if(r.phantom?.has(id)&&!r.masks?.[id])r.masks[id]='伪';
   const id=hand.includes(r.got)&&r.got!==blocked?r.got:hand.find(x=>x!==blocked);
   discard(r,id)
+}
+function sentenceOf(r,ids){
+  need(ids.every(id=>!r.phantom?.has(id)||r.masks[id]),'先给幻影牌写一个伪装字');
+  return ids.map(id=>r.masks?.[id]||r.tiles[id]).join('')
 }
 function closeVote(r){
   const votes=Object.values(r.proposal.votes);
@@ -188,28 +243,32 @@ function stepBots(r){
     if(human===undefined)return false;
     r.proposal.votes[pending[0]]=human;closeVote(r);return true
   }
+  if(botStep(r,phase,finish))return true;
   if(!r.people[r.active]?.bot)return false;
   if(r.phase==='take'){take(r,false);return true}
-  if(r.phase==='compose'&&r.active===r.people.findIndex(p=>p.bot)){
-    const ids=r.hands[r.active].slice();
-    r.proposal={sentence:ids.map(id=>r.tiles[id]).join(''),note:'机器人排的一句，请你看看。',votes:{}};
-    phase(r,'vote',20);return true
-  }
   if(r.phase==='compose'||r.phase==='discard'){botDiscard(r);return true}
   return false
 }
+let botPace=900;
+export function useBotPace(ms){botPace=ms}
 function runBots(r){
   if(!r?.people?.some(p=>p.bot))return;
-  for(let n=0;n<24;n++){
+  const steps=botPace>0?1:24;
+  for(let n=0;n<steps;n++){
+    if(botPace>0&&r.botAt&&Date.now()-r.botAt<botPace)return;
     if(['lobby','ended'].includes(r.phase)){
       for(const p of r.people)if(p.bot)p.ready=true;
-      if(r.people.length===4&&r.people.every(p=>p.ready)){start(r);continue}
+      const open=r.people.length===4&&r.people.every(p=>p.ready);
+      if(open&&!(r.wait&&r.phase==='lobby')){start(r);continue}
       return
     }
-    if(r.phase==='finished')return;
-    if(['take','compose','discard'].includes(r.phase)&&!r.people[r.active]?.bot)return;
+    if(r.phase==='finished'){for(const p of r.people)if(p.bot)p.ready=true;return}
+    if(['take','compose','discard','gift','aim'].includes(r.phase)&&!r.people[r.active]?.bot)return;
     if(r.phase==='vote'&&r.people.some((p,i)=>!p.bot&&i!==r.active&&!(i in r.proposal.votes)))return;
-    if(!stepBots(r))return
+    if(r.phase==='cover'&&r.people.some((p,i)=>!p.bot&&i!==r.active&&r.covers?.[i]==null))return;
+    if(r.phase==='guess'||r.phase==='doubt'){stepBots(r);r.botAt=Date.now();return}
+    if(!stepBots(r))return;
+    r.botAt=Date.now()
   }
 }
 const faces=new Set(['haha','jiuzhe','bufu','jile','shenle','wuyu','haopai','mogui','guile','kanwo','chouxiang','aile','chaofeng','guzhang','tanqi','wenhao','huole','chonga','xiaci','wenle','shit','shit2','shit3','chou','la','pen','liekai','goutou','chigua']);
@@ -234,19 +293,65 @@ function move(r,i,b){
     need(Number.isInteger(to)&&to>=0&&to<r.people.length&&to!==i&&r.people[to],'请选择一位对手');
     need(faces.has(b.face),'没有这个表情');
     need(!r.people[i].emoteAt||Date.now()-r.people[i].emoteAt>=1200,'表情发得太快了');
+    need(!(islandAt(r)==='night'&&!['lobby','ended','finished'].includes(r.phase)),'暗夜岛不能发定向表情');
     r.people[i].emoteAt=Date.now();
-    r.emote={from:i,to,face:b.face,at:r.people[i].emoteAt};
+    const ev={id:(r.eventSeq=(r.eventSeq||0)+1),from:i,to,face:b.face,at:r.people[i].emoteAt};
+    r.events=r.events||[];r.events.push(ev);if(r.events.length>24)r.events.shift();
+    r.emote=ev;
     return
   }
+  if(b.op==='role'){
+    need(['lobby','ended','finished'].includes(r.phase),'开局后不能换人');
+    need(!r.people[i].roleLock,'这一趟已经选定角色');
+    need(!r.people[i].ready,'先取消准备，再换人');
+    need(roleOk(b.role),'没有这个角色');
+    r.people[i].role=b.role;
+    if(r.wait)r.people[i].roleLock=true;
+    return
+  }
+  if(b.op==='mode'){
+    need(i===0,'只有房主可以换模式');
+    need(r.phase==='lobby','已经开局');
+    const picked=normalizeMode(b.mode,b.isle);
+    r.mode=picked.mode;r.isle=picked.isle;r.route=makeRoute(picked.mode,picked.isle);
+    r.launchAt=0;
+    r.people.forEach((p,n)=>{if(!p.bot&&n!==0)p.ready=false});
+    return
+  }
+  if(b.op==='launch'){
+    need(i===0,'只有房主可以开始');
+    need(r.phase==='lobby','已经开局');
+    need(r.people.length===4&&r.people.every(p=>p.bot||(p.role&&p.ready)),'等人选角并准备');
+    r.launchAt=Date.now()+3000;
+    return
+  }
+  if(b.op==='hold'){
+    need(i===0,'只有房主可以取消');
+    need(r.phase==='lobby','已经开局');
+    r.launchAt=0;
+    return
+  }
+  if(b.op==='start'){
+    need(i===0,'只有房主可以开始');
+    need(r.phase==='lobby','已经开局');
+    need(r.people.length===4&&r.people.every(p=>p.bot||(p.role&&p.ready)),'等人选角并准备');
+    r.launchAt=0;
+    start(r);
+    return
+  }
+  if(b.op==='guess'){need(r.phase==='guess');voteGuess(r,i,b.token,finish);return}
+  if(r.phase==='doubt'&&b.op==='vote'){voteDoubt(r,i,b.yes,phase,finish);if(r.phase==='discard')return;return}
+  if(playIsland(r,i,b,phase))return;
   if(b.op==='bots'){
     need(r.phase==='lobby','已经开局');addBots(r);
     for(const p of r.people)if(p.bot)p.ready=true;
-    if(r.people.length===4&&r.people.every(p=>p.ready))start(r);
+    if(!r.wait&&r.people.length===4&&r.people.every(p=>p.ready))start(r);
     return
   }
   if(b.op==='ready'){
-    need(['lobby','ended'].includes(r.phase));r.people[i].ready=b.ready===true;
-    if(r.people.length===4&&r.people.every(p=>p.ready))start(r);
+    need(['lobby','ended','finished'].includes(r.phase));r.people[i].ready=b.ready===true;
+    if(r.wait&&r.phase==='lobby')return;
+    if(r.people.length===4&&r.people.every(p=>p.ready)){if(r.phase==='finished')rematch(r);start(r)}
     return
   }
   if(r.phase==='vote'&&b.op==='vote'){
@@ -268,36 +373,72 @@ function move(r,i,b){
   }
   need(r.phase==='compose'&&b.op==='propose');
   need(Array.isArray(b.ids)&&b.ids.length===8&&new Set(b.ids).size===8&&b.ids.every(x=>r.hands[i].includes(x)),'请排好全部八张牌');
-  r.proposal={sentence:b.ids.map(x=>r.tiles[x]).join(''),note:String(b.note||'').slice(0,40),votes:{}};phase(r,'vote',20)
+  r.proposal={sentence:sentenceOf(r,b.ids),note:String(b.note||'').slice(0,40),votes:{},ids:b.ids.slice()};phase(r,'vote',20)
 }
 function clockSeats(r){
-  if(['take','compose','discard'].includes(r.phase))return [r.active];
-  if(r.phase==='vote'&&r.proposal)return r.people.map((_,n)=>n).filter(n=>n!==r.active&&!(n in r.proposal.votes));
+  if(['take','compose','discard','gift','aim'].includes(r.phase))return [r.active];
+  if(r.phase==='cover')return [0,1,2,3].filter(n=>n!==r.active&&r.covers?.[n]==null);
+  if(r.phase==='guess'&&r.proposal)return r.people.map((_,n)=>n).filter(n=>n!==r.active&&!(n in r.proposal.guesses));
+  if(['vote','doubt'].includes(r.phase)&&r.proposal)return r.people.map((_,n)=>n).filter(n=>n!==r.active&&!(n in r.proposal.votes));
   return []
+}
+function shownRiver(r,id){
+  const mask=r.masks?.[id];
+  if(r.phantom?.has(id)&&mask)return mask;
+  return r.tiles?.[id]
 }
 function view(r,i){
  const p=r.proposal;
  const glyph=id=>r.tiles?.[id];
- return {code:r.code,seat:i,phase:r.phase,stage:r.stage,round:r.round,active:r.active,until:r.until,limit:r.limit||0,
+ const base={code:r.code,seat:i,phase:r.phase,stage:r.stage,round:r.round,active:r.active,until:r.until,limit:r.limit||0,
  bonus:r.phase==='discard'?r.bonus||0:0,waiting:clockSeats(r),lexicon:added.size,gone:[...gone],
- people:r.people.map(({name,ready,score,bot})=>({name,ready,score,bot:!!bot})),hand:(r.hands?.[i]||[]).map(id=>({id,g:glyph(id)})),
+ mode:r.mode||'classic',isle:r.isle||'',host:i===0,launchAt:r.launchAt||0,
+ people:r.people.map(({name,ready,score,bot,role,roleLock})=>({name,ready,score,bot:!!bot,role:role||'',locked:!!roleLock})),
+ hand:(r.hands?.[i]||[]).map(id=>{
+   const real=glyph(id),phantom=!!r.phantom?.has(id),mask=r.masks?.[id]||'';
+   return phantom?{id,g:mask||'',phantom:true,mask,real}:{id,g:real}
+ }),
  counts:(r.hands||[]).map(h=>h.length),
- river:r.river?.map(glyph)||[],remaining:r.deck?.length??0,blocked:i===r.active&&r.claim?r.got:null,
- sentence:p?.sentence,note:p?.note,meld:p?.meld||'',voted:p?i in p.votes:false,result:r.result,
+ river:r.river?.map(id=>shownRiver(r,id))||[],remaining:r.deck?.length??0,blocked:i===r.active&&r.claim?r.got:null,
+ sentence:p?.sentence,note:p?.note,meld:p?.meld||'',voted:p?i in (p.guesses||p.votes):false,result:r.result,
  meldOff:r.phase==='take'&&r.skipMeld!=null&&r.skipMeld===r.river.at(-1),
- emote:r.emote&&Date.now()-r.emote.at<8000?r.emote:null,
- tally:p&&r.phase!=='vote'?Object.values(p.votes).filter(Boolean).length+' 票认可 / '+Object.values(p.votes).length+' 票已投':''
+ emote:r.emote&&Date.now()-r.emote.at<8000?{id:r.emote.id,from:r.emote.from,to:r.emote.to,face:r.emote.face,at:r.emote.at}:null,
+ tally:p&&!['vote','doubt','guess'].includes(r.phase)?Object.values(p.votes||{}).filter(Boolean).length+' 票认可 / '+Object.values(p.votes||{}).length+' 票已投':''
+ };
+ return present(r,i,base)
+}
+const musicFiles={
+ '/audio/login.wav':'audio/login.wav','/audio/lobby.wav':'audio/lobby.wav','/audio/plain.wav':'audio/plain.wav',
+ '/audio/volcano.wav':'audio/volcano.wav','/audio/lie.wav':'audio/lie.wav','/audio/night.wav':'audio/night.wav','/audio/swap.wav':'audio/swap.wav'
+};
+function streamFile(req,res,name){
+ const file=new URL(name,import.meta.url);
+ const size=statSync(file).size;
+ const range=req.headers.range;
+ if(range){
+  const match=/bytes=(\d+)-(\d*)/.exec(range);
+  const start=match?Number(match[1]):0;
+  const end=match&&match[2]?Number(match[2]):size-1;
+  res.writeHead(206,{'content-type':'audio/wav','accept-ranges':'bytes','content-range':`bytes ${start}-${end}/${size}`,'content-length':end-start+1,'cache-control':'public, max-age=86400'});
+  createReadStream(file,{start,end}).pipe(res);
+  return
  }
+ res.writeHead(200,{'content-type':'audio/wav','accept-ranges':'bytes','content-length':size,'cache-control':'public, max-age=86400'});
+ createReadStream(file).pipe(res)
 }
 export async function handle(req,res){
  const send=(n,data)=>{res.writeHead(n,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))};
  try{
   const url=new URL(req.url,'http://localhost');const path=url.pathname;
   if(req.method==='GET'&&path==='/health')return send(200,{ok:true});
+  if((req.method==='GET'||req.method==='HEAD')&&musicFiles[path]){
+    if(req.method==='HEAD'){const size=statSync(new URL(musicFiles[path],import.meta.url)).size;res.writeHead(200,{'content-type':'audio/wav','accept-ranges':'bytes','content-length':size});return res.end()}
+    return streamFile(req,res,musicFiles[path])
+  }
   if(path==='/favicon.ico'){res.writeHead(204);return res.end()}
   if(req.method==='GET'&&routes[path]){
     const name=routes[path];
-    res.writeHead(200,{'content-type':fileTypes[name],'cache-control':name==='three.module.js'||name.endsWith('.wav')?'public, max-age=86400':'no-store'});
+    res.writeHead(200,{'content-type':fileTypes[name],'cache-control':name==='three.module.js'||name.endsWith('.wav')||name.endsWith('.jpg')?'public, max-age=86400':'no-store'});
     return res.end(pages[name])
   }
   if(path!='/api')return send(404,{error:'未找到'});
@@ -316,22 +457,32 @@ export async function handle(req,res){
   if(b.op==='create'||b.op==='solo'){
     need(typeof b.name==='string'&&b.name.trim(),'请填写昵称');need(rooms.size<500,'房间已满');
     do{code=String(randomInt(100000,1000000))}while(rooms.has(code));
-    rooms.set(code,{code,people:[],round:0,phase:'lobby',stage:0,last:Date.now()})
+    const picked=normalizeMode(b.mode,b.isle);
+    rooms.set(code,{code,people:[],round:0,phase:'lobby',stage:0,last:Date.now(),mode:picked.mode,isle:picked.isle,match:1,route:makeRoute(picked.mode,picked.isle),eventSeq:0,events:[],wait:b.wait===true})
   }
   const r=rooms.get(code);need(r,'房间不存在或已结束');let i=r.people.findIndex(p=>p.token===token);
   if(i<0&&['create','join','solo'].includes(b.op)){
     need(r.people.length<4&&r.phase==='lobby','房间已满');need(typeof b.name==='string'&&b.name.trim(),'请填写昵称');
-    i=r.people.push({name:b.name.trim().slice(0,12),token,ready:false,score:0})-1
+    i=r.people.push({name:b.name.trim().slice(0,12),token,ready:false,score:0,role:roleOk(b.role)?b.role:''})-1
   }
   need(i>=0,'请先加入房间');r.last=Date.now();tick(r);
-  if(b.op==='solo'){addBots(r);r.people.forEach(p=>p.ready=true);start(r)}
+  if(b.op==='leave'){
+    need(['lobby','ended','finished'].includes(r.phase),'开局后不能离开');
+    r.people.splice(i,1);
+    return send(200,{left:true,code,stage:r.stage,match:r.match})
+  }
+  if(b.op==='solo'){
+    addBots(r);
+    if(r.wait){for(const p of r.people)if(p.bot)p.ready=true}
+    else{r.people.forEach(p=>p.ready=true);start(r)}
+  }
   else if(b.op==='emote'||b.op==='words'||b.op==='drop'||b.op==='keep')move(r,i,b);
-  else if(b.op&&!['create','join'].includes(b.op)){need(b.stage===r.stage);move(r,i,b)}
+  else if(b.op&&!['create','join'].includes(b.op)){need(b.match==null||b.match===r.match,'这一局已经重新开始');need(b.stage===r.stage);move(r,i,b)}
   runBots(r);
   send(200,view(r,i))
  }catch(e){send(400,{error:e.message})}
 }
-setInterval(()=>{for(const [code,r] of rooms){if(Date.now()-r.last>30*60000)rooms.delete(code);else{tick(r);runBots(r)}}},1000).unref();
+setInterval(()=>{for(const [code,r] of rooms){if(Date.now()-r.last>30*60000)rooms.delete(code);else{if(r.phase==='lobby'&&r.launchAt&&Date.now()>=r.launchAt+900){r.launchAt=0;if(r.people.length===4&&r.people.every(p=>p.bot||(p.role&&p.ready)))start(r)}tick(r);runBots(r)}}},1000).unref();
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
 const server=http.createServer(handle);server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Listening',server.address().port));
 }

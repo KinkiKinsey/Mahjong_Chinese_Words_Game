@@ -1,5 +1,5 @@
+import {updateScene} from './scene.js';
 import {createTable} from './table.js';
-import {avatarURL} from './skin.js';
 
 const el = id => document.getElementById(id);
 const faces = [
@@ -33,7 +33,29 @@ const faces = [
   ['goutou', '狗头', '🐶', 'laugh'],
   ['chigua', '吃瓜', '🍉', 'slide']
 ];
-let state = null, order = [], selected = null, pendingDiscard = null, pendingDelete = null, busy = false, signature = '', table = null, emoteTo = null, seenEmote = 0;
+const roles = [
+  {id: 'afei', name: '阿绯', job: '主唱', line: '她能听见人与人之间的命线。船票上有一根线断了，她想知道另一端是谁。'},
+  {id: 'qingxu', name: '青序', job: '领舞', line: '他能一步跨过折叠的空间。昨夜，他循着未来的脚步声，走到了五岛码头。'},
+  {id: 'chengye', name: '澄夜', job: '贝斯手', line: '她的低音能改变引力。那封船票始终悬在琴弦上，只有朝向五岛，它才肯落下。'},
+  {id: 'yinlv', name: '银律', job: '鼓手', line: '他能让时间停一拍。听完明晚的演出录音，他数了三遍，掌声里只剩三个人。'}
+];
+const letter = '巡演前夜，一封烫金船票送到四人手中。背面只有一句话：「明晚的奏乐，你们少了一个人。」落款是四个人自己的笔迹。为了找回那个会消失的队友，他们登上五岛。这里每一桌麻将，都会拼出一段尚未发生的记忆。';
+const islandScore = {
+  plain: '平凡岛和普通一局一样。摸一张，打一张。八个字排成一句，两个人点认可，你得 1 分。',
+  volcano: '四个人都打出一张，熔岩加 1 格。到第 4 格，每个人烧掉自己的一张牌，再补一张新的。你看得到烧掉的字和补进的字。牌不够补，这一局不算。胡牌得 1 分。',
+  lie: '紫边只有你看得到。点那张牌，真字已经印着，你写一个假字并确认。确认以后不能改。别人只看见上面的假字。打出之前必须确认。',
+  night: '三个人都叫匿名，每走一步位置就换，不能发表情。句子通过以后，在打乱的名字里猜作者。两个人猜对，作者扣 3 分，并打一个紫色的叉。不够两个人，作者得 3 分，打一个勾。',
+  swap: '开局弹出三张封面一样的塔罗，必须抽一张。翻开才知道是对调、重铸还是盲换。手里还是 7 张。胡牌得 1 分。'
+};
+const powers = {
+  trade: {name: '对调', kid: '和一位朋友各换一张。', steps: '点一位对手的头像，再点「确认交换」。你们各随机换走一张，手里还是 7 张。'},
+  recast: {name: '重铸', kid: '丢掉两张，再摸两张。', steps: '点自己的两张牌，它们会亮起来。再点「重铸这两张」。旧的离开，牌墙补两张新的。'},
+  blind: {name: '盲换', kid: '大家各盖一张，你随机换一位。', steps: '先点一张自己的牌盖上。另外三人也各盖一张。你只和其中随机的一位交换，另外两张还给他们。'}
+};
+let state = null, order = [], selected = null, pendingDiscard = null, pendingDelete = null, busy = false, signature = '', table = null, emoteTo = null;
+let seenBurn = '', seenVerdict = '', seenPower = '', coverNoted = '';
+let tableMode = 'isle', tableIsle = 'plain', aimSeat = null, pair = [], seenEvents = new Set(), eventsReady = false, helpFocus = null, previewRole = '', modePick = null, launchSent = false;
+let flatFallback = false, listOpen = false, maskId = null;
 const codeFromLink = new URLSearchParams(location.search).get('room');
 el('code').value = codeFromLink || '';
 el('nick').value = localStorage.nick || '';
@@ -90,20 +112,41 @@ function reconcile(hand) {
   if (pendingDelete && !(hand || []).some(tile => tile.g === pendingDelete)) pendingDelete = null;
 }
 
+el('felt').addEventListener('webglcontextlost', event => {
+  event.preventDefault();
+  flatFallback = true;
+  if (state) paint();
+});
+el('felt').addEventListener('webglcontextrestored', () => {
+  flatFallback = false;
+  if (state) {
+    paint();
+    table?.resize();
+  }
+});
 let freshTile = null;
 function update(next) {
   const previous = state;
   if (previous?.round === next.round && previous.hand.length === 7 && next.hand.length === 8) {
     freshTile = next.hand.find(tile => !previous.hand.some(old => old.id === tile.id))?.id ?? null;
   } else if (previous?.round !== next.round || next.hand.length !== 8) freshTile = null;
-  if (state && state.stage !== next.stage) el('note').value = '';
+  if (state && state.stage !== next.stage) {
+    el('note').value = '';
+    pair = [];
+    aimSeat = null;
+    el('poke').hidden = true;
+  }
   window.tableAudio?.transition(previous, next);
+  if (modePick && next.mode === modePick.mode && (next.isle || '') === (modePick.isle || '')) modePick = null;
+  if (previous?.phase === 'lobby' && next.phase !== 'lobby') showEntrance(next);
   state = next;
+  updateScene(previous, next);
   reconcile(state.hand || []);
   const sig = JSON.stringify(next);
   if (signature !== sig) {
     signature = sig;
     paint();
+    playMoments(previous, next);
   }
 }
 
@@ -112,12 +155,12 @@ async function act(op, data = {}) {
   busy = true;
   generation++;
   try {
-    const next = await api({op, code: state?.code, stage: state?.stage, ...data});
+    const next = await api({op, code: state?.code, stage: state?.stage, match: state?.match, ...data});
     update(next);
     history.replaceState(null, '', '?room=' + next.code);
     return next;
   } catch (error) {
-    say(error.message);
+    if (!(launchSent && error.message === '已经开局')) say(error.message);
   } finally {
     busy = false;
   }
@@ -148,8 +191,15 @@ function ensureTable() {
       onSelect(id) {
         const tile = state?.hand.find(item => item.id === id);
         if (!tile) return;
+        if (tile.phantom && !tile.mask) {
+          openMask(tile);
+          return;
+        }
         pendingDelete = null;
         pendingDiscard = null;
+        if (state?.phase === 'aim' && state.ability === 'recast') {
+          pair = pair.includes(id) ? pair.filter(item => item !== id) : [...pair, id].slice(-2);
+        }
         selected = selected === id ? null : id;
         paint();
       },
@@ -167,6 +217,11 @@ function ensureTable() {
         selected = id;
         pendingDiscard = id;
         paint();
+      },
+      onGift(n) {
+        if (!state || state.phase !== 'gift' || state.seat !== state.active) return;
+        table?.armFlip?.(n);
+        act('pick', {n});
       },
       onArrange(ids) {
         if (!state?.hand?.length) return;
@@ -190,47 +245,38 @@ function paint() {
   const s = state;
   const me = s.people[s.seat];
   const mine = s.seat === s.active;
-  const who = s.people[s.active]?.name || '';
+  const who = s.night && s.seat !== s.active ? '有人' : (s.people[s.active]?.name || '');
   el('entry').hidden = true;
   el('booting').hidden = true;
-  el('stage').hidden = false;
+  const waitingRoom = s.phase === 'lobby';
+  el('stage').hidden = waitingRoom;
   el('dock').hidden = false;
   el('app').classList.add('playing');
+  el('app').classList.toggle('lobby', waitingRoom);
+  el('app').classList.remove('flat');
+  const look = s.island || 'plain';
+  el('app').dataset.island = look;
   el('room').textContent = '房号 ' + s.code;
   const titles = {
-    lobby: `等待入座 · ${s.people.length}/4`,
+    lobby: `等待入座 · ${s.people.length}/4 · ${modeLabel(s)}`,
     take: `轮到${who}取字`,
     compose: `${who}在组句`,
     discard: `没有通过，${who}请弃一张`,
     vote: '这句话说得通吗？',
     ended: '本局结束',
-    finished: '四局结束'
+    finished: '本场结束',
+    gift: `轮到${who}抽能力`,
+    aim: who + (s.ability === 'trade' ? '在选对调对象' : s.ability === 'recast' ? '在重铸' : '在盖牌'),
+    cover: '各自盖一张',
+    doubt: '要质疑这句吗？',
+    guess: '猜这句是谁写的'
   };
   const offer = meldOffer(s);
-  const hints = {
-    lobby: s.people.some(p => p.bot) ? '机器人已入座。点准备就发牌。' : '四人到齐后点准备。',
-    take: mine
-      ? (offer ? `上家的「${offer.g}」。${offer.kind === 'gang' ? '杠是四个一样的字' : '碰是三个一样的字'}，两人认可才拿走。` : '点牌墙摸一张，或点刚打出的字。牌可以随时拖动排序。')
-      : `请等${who}。牌可以先排好。`,
-    compose: mine ? '拖动可以排序。点一张，再打出。' : `请等${who}。牌可以先排好。`,
-    discard: mine ? (s.bonus ? `没通过。多 ${s.bonus} 秒，点一张打出。` : '没通过。点一张打出。') : `${who}要弃一张。牌可以先排好。`,
-    vote: s.meld === 'peng' || s.meld === 'gang'
-      ? (mine ? '等待朋友认可。通过才拿走上家这张。' : `这是${s.meld === 'gang' ? '杠' : '碰'}出来的「${s.sentence?.[0] || ''}」。两人认可就拿走。`)
-      : (mine ? '等待另外三人认可。' : '看清整句，再点认可或不认可。'),
-    ended: '看完分数，准备下一局。',
-    finished: '四局结束。分数高的人获胜。'
-  };
   el('status').textContent = titles[s.phase] || '';
-  el('hint').textContent = pendingDelete
-    ? `确认后「${pendingDelete}」下一局不见。这一局还能打。`
-    : (hints[s.phase] || '');
-  const farewell = el('farewell');
-  if (s.gone?.length) {
-    farewell.hidden = false;
-    const shown = s.gone.slice(0, 12).join('');
-    farewell.textContent = `下一局不见：${shown}${s.gone.length > 12 ? '…' : ''}`;
-  } else farewell.hidden = true;
-  el('emote').hidden = false;
+  el('hint').hidden = true;
+  el('farewell').hidden = true;
+  el('scene').hidden = true;
+  el('sentence').hidden = true;
   const board = el('board');
   board.replaceChildren();
   for (let i = 0; i < 4; i++) {
@@ -241,18 +287,17 @@ function paint() {
     cell.dataset.relative = String((i-s.seat+4)%4);
     if (!person) cell.textContent = '空位';
     else {
-      const portrait = document.createElement('img');
-      portrait.className = 'avatar';
-      portrait.alt = '麻将头像';
-      portrait.src = avatarURL(i);
+      const portrait = seatFace(person, i);
       const name = document.createElement('b');
       name.textContent = person.name + (i === s.seat ? '（我）' : '');
       const meta = document.createElement('small');
       const relative = (i-s.seat+4)%4;
-      const bits = [[ '本家','下家','对家','上家' ][relative], person.score+'胜'];
-      if (s.round && s.counts) bits.push(s.counts[i]+'张');
+      const bits = [[ '本家','下家','对家','上家' ][relative]];
+      if (person.score != null) bits.push(person.score + (s.mode && s.mode !== 'classic' ? '分' : '胜'));
+      if (s.round && s.counts?.[i] != null) bits.push(s.counts[i]+'张');
       name.title=person.name;
       if (live) bits[0] = s.phase === 'vote' ? '亮句' : '行动中';
+      if (person.role && !s.night) bits.push(roleOf(person.role)?.name || '');
       if (['lobby', 'ended'].includes(s.phase)) bits.push(person.ready ? '已准备' : '未准备');
       if (s.phase === 'discard' && s.bonus && i === s.active) bits.push('多' + s.bonus + '秒');
       meta.textContent = bits.join(' · ');
@@ -261,54 +306,65 @@ function paint() {
       track.dataset.seat = String(i);
       const fill = document.createElement('i');
       track.append(fill);
+      cell.dataset.seat = String(i);
       cell.append(portrait, name, meta, track);
       if (i !== s.seat) {
         cell.classList.add('aim');
         cell.tabIndex = 0;
         cell.setAttribute('role','button');
-        cell.setAttribute('aria-label',person.name+'，'+bits.join('，')+'，发表情');
-        cell.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();cell.click()}};
-        cell.onclick = () => {
-          emoteTo = i;
-          el('emoteBox').hidden = false;
-          renderEmotes(state);
-          el('emoteBox').scrollIntoView({block: 'nearest'});
-        };
+        cell.setAttribute('aria-label', person.name + '，' + bits.join('，'));
+        cell.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); cell.click(); } };
+        cell.onclick = () => openEmote(i);
       }
     }
     board.append(cell);
   }
+  el('emote').hidden = !!s.night;
+  if (s.night) el('emoteBox').hidden = true;
   const actions = el('actions');
   actions.replaceChildren();
   const canDrop = mine && ['compose', 'discard'].includes(s.phase);
   const liveHand = s.hand?.length && !['lobby', 'finished'].includes(s.phase);
   const picked = selected != null ? s.hand.find(tile => tile.id === selected) : null;
-  if (pendingDelete) {
-    actions.append(button('确认删掉「' + pendingDelete + '」', async () => {
-      const glyph = pendingDelete;
-      const next = await act('drop', {glyphs: [glyph]});
-      pendingDelete = null;
-      selected = null;
-      if (next) say('「' + glyph + '」下一局不见。有人拿走还会留下。');
-      else paint();
-    }, false, 'danger'));
-    actions.append(button('取消', () => { pendingDelete = null; paint(); }, false, 'quiet'));
-  } else {
-    if (['lobby', 'ended'].includes(s.phase)) {
-      const label = me.ready ? '取消准备' : s.phase === 'ended' ? '准备下一局' : '准备';
+  {
+    if (['ended', 'finished'].includes(s.phase)) {
+      const label = me.ready ? '取消准备' : '同房再开';
       actions.append(button(label, () => act('ready', {ready: !me.ready})));
     }
-    if (s.phase === 'lobby' && s.people.length < 4) actions.append(button('补上机器人', () => act('bots'), false, 'quiet'));
+    if (s.phase === 'lobby' && s.host && s.people.length < 4) actions.append(button('补上机器人', () => act('bots'), false, 'quiet'));
+    if (s.phase === 'lobby' && s.host) {
+      const readyOpen = s.people.length === 4 && s.people.every(person => person.bot || (person.role && person.ready));
+      const counting = !!s.launchAt && s.launchAt > Date.now();
+      actions.append(button(counting ? '取消 · B' : '进入战场 · Enter', () => counting ? act('hold') : beginLaunch(), !readyOpen && !counting));
+    }
     if (s.phase === 'take' && mine && pendingDiscard == null) {
       actions.append(button('摸一张', () => act('draw')));
       if (offer) actions.append(button((offer.kind === 'gang' ? '杠「' : '碰「') + offer.g + '」', () => act(offer.kind), false, 'meld'));
       if (s.river.length) actions.append(button('拿「' + s.river.at(-1) + '」', () => act('claim'), false, 'quiet'));
     }
-    if (s.phase === 'vote') {
-      if (!mine && !s.voted) {
-        actions.append(button('认可', () => act('vote', {yes: true})));
-        actions.append(button('不认可', () => act('vote', {yes: false}), false, 'quiet'));
-      } else actions.append(button(mine ? '等待朋友评审' : '已投票', () => {}, true));
+    if (s.phase === 'aim' && mine) {
+      if (s.ability === 'trade' && aimSeat != null) {
+        actions.append(button('确认与 ' + (s.people[aimSeat]?.name || '') + ' 交换', () => act('swap', {to: aimSeat})));
+      }
+      if (s.ability === 'recast') actions.append(button('重铸这两张', () => act('recast', {ids: pair}), pair.length !== 2));
+      if (s.ability === 'blind' && picked) actions.append(button('盖上「' + picked.g + '」', () => act('blind', {id: picked.id})));
+      actions.append(button('跳过', () => act('pass'), false, 'quiet'));
+    }
+    if (s.phase === 'cover' && !s.covered && picked) {
+      actions.append(button('盖上「' + picked.g + '」', () => act('cover', {id: picked.id})));
+    }
+    if (s.phase === 'doubt' && !mine && !s.voted) {
+      actions.append(button('质疑', () => act('vote', {yes: true})));
+      actions.append(button('放行', () => act('vote', {yes: false}), false, 'quiet'));
+    }
+    if (s.phase === 'guess' && !s.author && !s.voted) {
+      for (const choice of s.choices || []) {
+        actions.append(button(choice.name, () => act('guess', {token: choice.token})));
+      }
+    }
+    if (s.phase === 'vote' && !mine && !s.voted) {
+      actions.append(button('认可', () => act('vote', {yes: true})));
+      actions.append(button('不认可', () => act('vote', {yes: false}), false, 'quiet'));
     }
     if (canDrop && pendingDiscard != null) {
       const glyph = s.hand.find(tile => tile.id === pendingDiscard)?.g || '';
@@ -324,38 +380,10 @@ function paint() {
         act('discard', {tile: picked.id});
       }, blocked));
     }
-    if (picked && liveHand && pendingDiscard == null) {
-      if ((s.gone || []).includes(picked.g)) {
-        actions.append(button('留下', async () => {
-          const glyph = picked.g;
-          const next = await act('keep', {glyphs: [glyph]});
-          selected = null;
-          if (next) say('「' + glyph + '」还留在牌里。');
-        }, false, 'quiet'));
-      } else {
-        actions.append(button('删', () => {
-          pendingDelete = picked.g;
-          paint();
-        }, false, 'danger'));
-      }
-    }
   }
-  if (['vote', 'ended', 'finished'].includes(s.phase) && s.sentence) {
-    el('sentence').textContent = s.sentence;
-    el('sentence').className = 'reveal';
-  } else if (canDrop) {
-    const ids = order.filter(id => id !== pendingDiscard);
-    const text = ids.map(id => s.hand.find(tile => tile.id === id)?.g || '').join('');
-    el('sentence').textContent = `已排 ${ids.length}/8　${text}`;
-    el('sentence').className = '';
-  } else {
-    el('sentence').textContent = '';
-    el('sentence').className = '';
-  }
-  if (s.phase === 'vote') {
-    el('detail').textContent = s.note ? '解释：' + s.note : '申请人没有另写解释。';
-    el('detail').className = '';
-  } else if (s.phase === 'ended' || s.phase === 'finished') {
+  const outcome = s.phase === 'ended' || s.phase === 'finished';
+  el('detail').hidden = !outcome;
+  if (outcome) {
     let text = [s.result, s.tally].filter(Boolean).join('　');
     if (s.phase === 'finished') {
       const best = Math.max(...s.people.map(person => person.score));
@@ -364,19 +392,76 @@ function paint() {
     }
     el('detail').textContent = text;
     el('detail').className = 'reveal';
-  } else {
-    el('detail').textContent = '';
-    el('detail').className = '';
   }
   const editing = mine && s.phase === 'compose';
   el('editor').hidden = !editing;
   el('propose').disabled = !(editing && order.length === 8 && pendingDiscard == null);
-  el('home').hidden = s.phase !== 'finished';
+  el('home').hidden = false;
+  const livePlay = !['lobby', 'ended', 'finished'].includes(s.phase);
+  el('app').classList.toggle('live', livePlay);
+  if (el('playNote')) el('playNote').textContent = islandScore[look] || '';
+  const sound = el('soundToggle');
+  if (sound) {
+    if (livePlay) el('rail').insertBefore(sound, el('emote'));
+    else el('top').appendChild(sound);
+  }
+  paintLex(picked, liveHand);
+  paintFlames(s);
+  if (me.role) localStorage.role = me.role;
+  paintCast();
+  paintScene();
+  paintTarot();
+  paintFlat();
+  paintRack();
+  paintDeploy();
+  paintCoverNotice();
   ensureTable();
-  table?.sync(s, {order, selected, pending: pendingDiscard, fresh:freshTile});
+  table?.setMood?.(look);
+  table?.sync(s, {order, selected, pending: pendingDiscard, fresh: freshTile, pair});
+  const showDock = !el('cast').hidden || el('actions').childElementCount > 0 || !el('editor').hidden || !el('detail').hidden;
+  el('dock').hidden = !showDock;
   clock();
-  renderEmotes(s);
-  playEmote(s);
+  playEvents(s);
+}
+
+function paintLex(picked, liveHand) {
+  const drop = el('lexDrop');
+  if (!drop) return;
+  if (pendingDelete) {
+    drop.hidden = false;
+    drop.textContent = '确认删掉「' + pendingDelete + '」';
+    drop.className = 'danger';
+    drop.onclick = async () => {
+      const glyph = pendingDelete;
+      const next = await act('drop', {glyphs: [glyph]});
+      pendingDelete = null;
+      selected = null;
+      if (next) say('「' + glyph + '」下一局不见');
+      else paint();
+    };
+    return;
+  }
+  if (!(picked && liveHand)) {
+    drop.hidden = true;
+    return;
+  }
+  drop.hidden = false;
+  drop.className = '';
+  if ((state.gone || []).includes(picked.g)) {
+    drop.textContent = '留下「' + picked.g + '」';
+    drop.onclick = async () => {
+      const glyph = picked.g;
+      const next = await act('keep', {glyphs: [glyph]});
+      selected = null;
+      if (next) say('「' + glyph + '」留下了');
+    };
+  } else {
+    drop.textContent = '删掉「' + picked.g + '」';
+    drop.onclick = () => {
+      pendingDelete = picked.g;
+      paint();
+    };
+  }
 }
 
 function meldOffer(s) {
@@ -388,9 +473,420 @@ function meldOffer(s) {
   return null;
 }
 
-function seatSpot(seat) {
-  const rel = (seat - state.seat + 4) % 4;
-  return [['50%', '70%'], ['76%', '52%'], ['50%', '36%'], ['24%', '52%']][rel];
+function phoneHand() {
+  return flatFallback;
+}
+function coachHint(s) {
+  const mine = s.seat === s.active;
+  const who = s.night && !mine ? '有人' : (s.people[s.active]?.name || '对方');
+  if (s.island === 'volcano' && !['lobby', 'ended', 'finished'].includes(s.phase)) {
+    const burned = (s.burn || []).find(item => item.seat === s.seat && item.lost);
+    if (burned) return `你的「${burned.lost}」烧掉了，补进的是「${burned.got}」。手里还是这么多张。`;
+    return `熔岩 ${s.heat || 0}/4。四个人都打出一张，熔岩加 1 格。到 4 格时，烧掉你自己的一张，再补一张新的。`;
+  }
+  if (s.island === 'lie' && !['lobby', 'ended', 'finished'].includes(s.phase)) {
+    const blank = (s.hand || []).find(tile => tile.phantom && !tile.mask);
+    if (blank) return '点那张紫边的牌。真字印在牌上，写一个假字，再点确认。确认以后不能改，打出前必须确认。';
+    const masked = (s.hand || []).find(tile => tile.phantom && tile.mask);
+    if (masked) return `「${masked.mask}」是假字，「${masked.real}」是真字。别人只能看见「${masked.mask}」。`;
+    if (s.phase === 'doubt' && !mine) return '点「质疑」表示你觉得有假字。点「放行」表示让这句过去。';
+    if (s.phase === 'doubt') return '等三位朋友选择质疑或放行。';
+  }
+  if (s.island === 'night' && !['lobby', 'ended', 'finished'].includes(s.phase)) {
+    if (s.phase === 'guess' && !s.author) return '名字被打乱了。点你觉得写下这句话的人。不要看座位，座位每次都在换。';
+    if (s.phase === 'guess') return '等别人猜。两个人猜对，你会得到一个紫色的叉。';
+    return '三个人都叫匿名，位置刚换过。这里不能发表情。先摸一张，再打一张。';
+  }
+  if (s.island === 'swap') {
+    if (s.phase === 'gift') return mine
+      ? '三张塔罗封面一样。点一张翻开。这一张必须抽。'
+      : `${who}正在翻牌。翻开之前，谁也不知道是哪一种。`;
+    const info = powers[s.ability];
+    if (info && ['aim', 'cover'].includes(s.phase)) return info.steps;
+  }
+  return '';
+}
+
+function roleOf(id) {
+  return roles.find(item => item.id === id) || null;
+}
+
+function faceNode(role, label) {
+  const node = document.createElement('span');
+  node.className = 'cast-face';
+  if (role) node.dataset.role = role;
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', label || roleOf(role)?.name || '牌友');
+  return node;
+}
+
+function stamp(text) {
+  const node = document.createElement('span');
+  node.className = 'stamp';
+  node.textContent = text;
+  return node;
+}
+
+function seatFace(person) {
+  if (state?.night) return stamp('匿');
+  if (person?.role) return faceNode(person.role, person.name);
+  return stamp((person?.name || '位').slice(0, 1));
+}
+
+function paintCast() {
+  const box = el('cast');
+  const open = state.phase === 'lobby' || (['ended', 'finished'].includes(state.phase) && !state.people[state.seat]?.locked);
+  box.hidden = state.phase !== 'lobby' && !['ended', 'finished'].includes(state.phase);
+  if (box.hidden) return;
+  const mine = state.people[state.seat];
+  const locked = !!mine.locked;
+  if (!previewRole || locked) previewRole = mine.role || previewRole;
+  box.replaceChildren();
+  const note = document.createElement('details');
+  note.className = 'letter';
+  const summary = document.createElement('summary');
+  summary.textContent = '五岛来信';
+  const prose = document.createElement('p');
+  prose.textContent = letter;
+  note.append(summary, prose);
+  box.append(note);
+  if (state.phase !== 'lobby') {
+    const again = document.createElement('p');
+    again.textContent = roleOf(mine.role)?.name ? '这一趟你是' + roleOf(mine.role).name + '。' : '同房再开，角色还是这一位。';
+    box.append(again);
+    return;
+  }
+  const picked = roleOf(locked ? mine.role : previewRole);
+  const row = document.createElement('div');
+  row.className = 'cast-row';
+  for (const role of roles) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'portrait';
+    const photo = document.createElement('img');
+    photo.src = '/cast/' + role.id + '.jpg';
+    photo.alt = role.name;
+    const caption = document.createElement('span');
+    caption.append(document.createTextNode(role.name));
+    const job = document.createElement('small');
+    job.textContent = role.job;
+    caption.append(job);
+    node.append(photo, caption);
+    node.setAttribute('aria-pressed', picked?.id === role.id ? 'true' : 'false');
+    node.disabled = locked;
+    node.onclick = () => {
+      previewRole = role.id;
+      paint();
+    };
+    row.append(node);
+  }
+  const line = document.createElement('p');
+  line.className = 'role-line';
+  line.textContent = picked ? picked.name + ' · ' + picked.job + '　' + picked.line : '点一位，先看介绍。';
+  box.append(row, line);
+  if (!locked) {
+    box.append(button('使用角色并准备', async () => {
+      if (!previewRole) {
+        say('先点一位');
+        return;
+      }
+      const seated = await act('role', {role: previewRole});
+      if (seated) act('ready', {ready: true});
+    }));
+  } else {
+    box.append(button(mine.ready ? '取消准备' : '准备', () => act('ready', {ready: !mine.ready})));
+  }
+  box.append(fieldMark());
+  if (state.host) box.append(modePicker());
+}
+
+function fieldMark() {
+  const chosen = shownMode();
+  const node = document.createElement('div');
+  node.className = 'field-mark';
+  const kicker = document.createElement('small');
+  kicker.textContent = '本场';
+  const name = document.createElement('b');
+  name.textContent = modeLabel(chosen);
+  node.append(kicker, name);
+  return node;
+}
+
+function shownMode() {
+  if (modePick) return modePick;
+  return {mode: state.mode, isle: state.isle || ''};
+}
+
+function modeLabel(s) {
+  if (s.mode === 'tour') return '五岛排位';
+  if (s.mode === 'isle' && s.isle && s.isle !== 'plain') return '单岛 · ' + (isleName[s.isle] || '');
+  return '经典 · 平凡岛';
+}
+
+function modePicker() {
+  const wrap = document.createElement('div');
+  wrap.className = 'mode-pick';
+  const choices = [
+    ['经典 · 平凡岛', 'isle', 'plain'],
+    ['五岛排位', 'tour', ''],
+    ['火山岛', 'isle', 'volcano'],
+    ['谎言岛', 'isle', 'lie'],
+    ['暗夜岛', 'isle', 'night'],
+    ['置换岛', 'isle', 'swap']
+  ];
+  const chosen = shownMode();
+  for (const [label, mode, isle] of choices) {
+    const on = chosen.mode === mode && (chosen.isle || '') === isle;
+    const node = button(label, () => chooseMode(mode, isle), false, on ? 'marked' : 'quiet');
+    node.setAttribute('aria-pressed', on ? 'true' : 'false');
+    wrap.append(node);
+  }
+  return wrap;
+}
+
+function chooseMode(mode, isle) {
+  modePick = {mode, isle};
+  paint();
+  act('mode', {mode, isle});
+}
+
+function beginLaunch() {
+  if (!state?.host || state.phase !== 'lobby' || state.launchAt) return;
+  const readyOpen = state.people.length === 4 && state.people.every(person => person.bot || (person.role && person.ready));
+  if (!readyOpen) {
+    say('等人选角并准备');
+    return;
+  }
+  launchSent = false;
+  act('launch');
+}
+
+function paintCoverNotice() {
+  const need = state?.phase === 'cover' && state.seat !== state.active && !state.covered;
+  const key = need ? String(state.match) + ':' + state.round + ':' + state.stage + ':' + state.active : '';
+  let node = document.getElementById('coverNotice');
+  if (!need || coverNoted === key) {
+    if (!need) node?.remove();
+    return;
+  }
+  if (node?.dataset.key === key) return;
+  node?.remove();
+  node = document.createElement('div');
+  node.id = 'coverNotice';
+  node.dataset.key = key;
+  const who = state.night ? '有人' : (state.people[state.active]?.name || '有人');
+  const title = document.createElement('b');
+  title.textContent = who + ' 获得了盲换';
+  const line = document.createElement('p');
+  line.textContent = '要和你换一张';
+  const hint = document.createElement('small');
+  hint.textContent = '请从手里盖上一张';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '去盖牌';
+  close.onclick = () => {
+    coverNoted = key;
+    node.remove();
+  };
+  node.append(title, line, hint, close);
+  document.body.append(node);
+}
+
+function paintDeploy() {
+  const node = el('deploy');
+  if (!node) return;
+  const at = state?.phase === 'lobby' ? state.launchAt || 0 : 0;
+  const left = at - Date.now();
+  const show = at > 0 && left > -500;
+  node.hidden = !show;
+  if (!show) {
+    launchSent = false;
+    return;
+  }
+  const n = Math.max(1, Math.ceil(left / 1000));
+  node.querySelector('b').textContent = String(Math.min(3, n));
+  node.querySelector('small').textContent = modeLabel(state);
+  const hint = node.querySelector('span');
+  hint.textContent = state.host ? 'B 取消' : '即将入场';
+  if (state.host && left <= 0 && !launchSent) {
+    launchSent = true;
+    act('start');
+  }
+}
+
+function showEntrance(next) {
+  const node = el('entrance');
+  if (!node) return;
+  node.querySelector('b').textContent = next.islandName || modeLabel(next);
+  node.hidden = false;
+  node.classList.remove('go');
+  void node.offsetWidth;
+  node.classList.add('go');
+  window.tableAudio?.effect?.('deal');
+  setTimeout(() => {
+    node.hidden = true;
+    node.classList.remove('go');
+  }, 1400);
+}
+
+function paintScene() {
+  el('scene').hidden = true;
+}
+
+function paintFlames(s) {
+  const box = el('flames');
+  if (!box) return;
+  const show = s.island === 'volcano' && !['lobby', 'finished'].includes(s.phase);
+  box.hidden = !show;
+  if (!show) return;
+  const heat = Math.max(0, Math.min(4, s.heat || 0));
+  const prev = Number(box.dataset.heat ?? -1);
+  if (box.childElementCount && prev === heat) return;
+  box.replaceChildren();
+  const track = document.createElement('span');
+  track.className = 'lava-bar';
+  const fill = document.createElement('b');
+  fill.style.width = (heat / 4 * 100) + '%';
+  track.append(fill);
+  box.append(track);
+  for (let n = 0; n < 4; n++) {
+    const pip = document.createElement('i');
+    pip.textContent = '🔥';
+    if (n < heat) pip.className = n === heat - 1 && heat > prev && prev >= 0 ? 'on pop' : 'on';
+    box.append(pip);
+  }
+  box.dataset.heat = String(heat);
+}
+
+function paintFlat() {
+  el('flat').hidden = true;
+  el('felt').hidden = false;
+  return;
+  const show = false;
+  if (!show) return;
+  const seats = el('flatSeats');
+  const lineup = state.night
+    ? mixSeats([0, 1, 2, 3].filter(index => index !== state.seat), (state.stage || 1) * 17 + (state.round || 1))
+    : [3, 2, 1].map(relative => (state.seat + relative) % 4);
+  if (state.night && seats.dataset.stage !== String(state.stage)) {
+    seats.dataset.stage = String(state.stage);
+    seats.classList.remove('reshuffle');
+    void seats.offsetWidth;
+    seats.classList.add('reshuffle');
+  }
+  if (!state.night) seats.classList.remove('reshuffle');
+  seats.replaceChildren();
+  for (const index of lineup) {
+    const relative = (index - state.seat + 4) % 4;
+    const person = state.people[index];
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'flat-seat' + (['take', 'compose', 'discard', 'gift', 'aim', 'vote'].includes(state.phase) && index === state.active ? ' live' : '');
+    node.dataset.seat = String(index);
+    const place = state.night ? '匿名' : ['本家', '下家', '对家', '上家'][relative];
+    if (!person) node.textContent = '空位';
+    else {
+      node.append(seatFace(person));
+      const name = document.createElement('b');
+      name.textContent = person.name;
+      const meta = document.createElement('small');
+      meta.textContent = place + (person.score == null ? '' : ' · ' + person.score + '分');
+      node.append(name, meta);
+      if (state.ability && index === state.active) {
+        const chip = document.createElement('small');
+        chip.className = 'power';
+        chip.textContent = powers[state.ability]?.name || '';
+        node.append(chip);
+      }
+      node.onclick = () => openEmote(index);
+    }
+    seats.append(node);
+  }
+  const river = el('flatRiver');
+  river.replaceChildren();
+  const latest = document.createElement('strong');
+  latest.textContent = state.river?.at(-1) || '—';
+  const label = document.createElement('small');
+  label.textContent = (state.islandName || '牌河') + ' · 余 ' + (state.remaining ?? 0);
+  river.append(label, latest);
+}
+
+function paintRack() {
+  const rack = el('rack');
+  const writing = false;
+  const show = phoneHand() && state.hand?.length && !['lobby', 'finished'].includes(state.phase);
+  rack.hidden = !show;
+  if (!show) {
+    rack.replaceChildren();
+    return;
+  }
+  const width = window.innerWidth - 24;
+  rack.classList.toggle('wrap', state.hand.length >= 8 && width < 8 * 44 + 36);
+  const typing = document.activeElement?.classList?.contains('fake-input') && rack.contains(document.activeElement);
+  if (typing) {
+    const pending = state.hand.find(item => String(item.id) === document.activeElement.dataset.id);
+    if (pending?.phantom && !pending.mask) return;
+  }
+  rack.replaceChildren();
+  for (const id of order) {
+    const tile = state.hand.find(item => item.id === id);
+    if (!tile) continue;
+    const blank = tile.phantom && !tile.mask;
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'tile' + (pair.includes(id) ? ' drop' : '') + (selected === id || pair.includes(id) ? ' up' : '') + (id === state.blocked ? ' locked' : '') + (tile.phantom ? ' phantom' + (tile.mask ? '' : ' blank') : '');
+    node.dataset.id = String(id);
+    node.dataset.glyph = tile.phantom ? (tile.mask || '') : tile.g;
+    node.setAttribute('aria-pressed', selected === id ? 'true' : 'false');
+    if (tile.phantom) {
+      if (!tile.mask) node.textContent = '紫';
+      else {
+        const fake = document.createElement('b');
+        fake.className = 'fake';
+        fake.textContent = tile.mask;
+        const truth = document.createElement('small');
+        truth.className = 'truth';
+        truth.textContent = tile.real;
+        node.append(fake, truth);
+      }
+    } else node.textContent = tile.g;
+    if (!tile.phantom && id === freshTile) {
+      const mark = document.createElement('i');
+      mark.textContent = '新';
+      node.append(mark);
+    }
+    node.onclick = () => {
+      if (blank) {
+        openMask(tile);
+        return;
+      }
+      pendingDelete = null;
+      pendingDiscard = null;
+      if (state.ability === 'recast' && state.phase === 'aim') {
+        pair = pair.includes(id) ? pair.filter(item => item !== id) : [...pair, id].slice(-2);
+        selected = id;
+      } else selected = selected === id ? null : id;
+      paint();
+    };
+    rack.append(node);
+  }
+}
+
+function openEmote(seat) {
+  if (!state || seat === state.seat || !state.people[seat]) return;
+  if (state.night) {
+    say('暗夜岛不能发表情');
+    return;
+  }
+  if (state.phase === 'aim' && state.ability === 'trade' && state.seat === state.active) {
+    aimSeat = seat;
+    el('emoteBox').hidden = true;
+    paint();
+    return;
+  }
+  emoteTo = seat;
+  el('emoteBox').hidden = false;
+  renderEmotes(state);
 }
 
 function renderEmotes(s) {
@@ -402,10 +898,7 @@ function renderEmotes(s) {
     if (index === s.seat) return;
     const node = document.createElement('button');
     node.type = 'button';
-    const portrait = document.createElement('img');
-    portrait.alt = '';
-    portrait.src = avatarURL(index);
-    node.append(portrait, document.createTextNode(person.name));
+    node.append(seatFace(person), document.createTextNode(person.name));
     node.onclick = () => {
       emoteTo = index;
       renderEmotes(state);
@@ -435,33 +928,52 @@ function renderEmotes(s) {
   }
 }
 
-function playEmote(s) {
-  const emote = s.emote;
-  if (!emote || emote.at === seenEmote) return;
-  seenEmote = emote.at;
-  const face = faces.find(item => item[0] === emote.face);
-  if (!face) return;
-  const [sx, sy] = seatSpot(emote.from);
-  const [tx, ty] = seatSpot(emote.to);
+function seatSpot(seat) {
+  const rel = (seat - state.seat + 4) % 4;
+  return [['50%', '70%'], ['76%', '52%'], ['50%', '36%'], ['24%', '52%']][rel];
+}
+
+function seatBox(seat) {
+  return document.querySelector(`[data-seat="${seat}"]`);
+}
+
+function playEvents(s) {
+  if (s.night) return;
+  const list = s.events || [];
+  if (!eventsReady) {
+    for (const item of list) seenEvents.add(item.id);
+    eventsReady = true;
+    return;
+  }
+  list.forEach((item, index) => {
+    if (!item || seenEvents.has(item.id)) return;
+    seenEvents.add(item.id);
+    setTimeout(() => fly(item), index * 180);
+  });
+}
+
+function fly(item) {
+  const face = faces.find(entry => entry[0] === item.face);
+  if (!face || !state) return;
+  const fromName = state.people[item.from]?.name || '';
+  const toName = state.people[item.to]?.name || '';
+  const line = `${fromName} → ${toName} · ${face[1]}`;
+  el('pokeLog').textContent = line;
+  const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches || localStorage.plainEmote === '1';
+  if (quiet) return;
+  const [sx, sy] = seatSpot(item.from);
+  const [tx, ty] = seatSpot(item.to);
   const node = document.createElement('div');
   node.className = 'fly ' + face[3];
   node.style.setProperty('--sx', sx);
   node.style.setProperty('--sy', sy);
   node.style.setProperty('--tx', tx);
   node.style.setProperty('--ty', ty);
-  const heads = document.createElement('em');
-  const fromHead = document.createElement('img');
-  const toHead = document.createElement('img');
-  fromHead.src = avatarURL(emote.from);
-  toHead.src = avatarURL(emote.to);
-  fromHead.alt = '';
-  toHead.alt = '';
-  heads.append(fromHead, document.createTextNode('→'), toHead);
   const glyph = document.createElement('b');
   glyph.textContent = face[2];
   const who = document.createElement('span');
-  who.textContent = `${s.people[emote.from]?.name || ''} → ${s.people[emote.to]?.name || ''}　${face[1]}`;
-  node.append(heads, glyph, who);
+  who.textContent = line;
+  node.append(glyph, who);
   for (let n = 0; n < 8; n++) {
     const spark = document.createElement('i');
     spark.className = 'spark';
@@ -470,28 +982,9 @@ function playEmote(s) {
     spark.style.setProperty('--dy', Math.round(Math.sin(angle) * 40) + 'px');
     node.append(spark);
   }
-  const ring = document.createElement('div');
-  ring.className = 'ring';
-  ring.style.setProperty('--tx', tx);
-  ring.style.setProperty('--ty', ty);
-  el('flys').append(node, ring);
-  const cell = el('board').children[emote.to];
-  if (cell) {
-    cell.classList.add('ping');
-    const badge = document.createElement('i');
-    badge.className = 'badge';
-    badge.textContent = face[2];
-    cell.append(badge);
-    setTimeout(() => {
-      cell.classList.remove('ping');
-      badge.remove();
-    }, 2600);
-  }
+  el('flys').append(node);
   joke(face[3]);
-  setTimeout(() => {
-    node.remove();
-    ring.remove();
-  }, 2800);
+  setTimeout(() => node.remove(), 2800);
 }
 
 let audio = null;
@@ -574,11 +1067,12 @@ function clock() {
     el('clock').textContent = '';
     return;
   }
-  const round = state.round ? `第 ${state.round} / 4 局` : '尚未开局';
+  const round = state.round ? `第 ${state.round} / ${state.rounds || 4} 局` : '尚未开局';
+  const isle = state.islandName ? state.islandName + ' · ' : '';
   const wall = state.phase === 'lobby' ? '' : ` · 牌墙 ${state.remaining} 张`;
   const leftMs = state.until ? Math.max(0, state.until - Date.now()) : 0;
   const left = state.until ? ` · ${Math.max(0, Math.ceil(leftMs / 1000))} 秒` : '';
-  el('clock').textContent = round + wall + left;
+  el('clock').textContent = isle + round + wall + left;
   const waiting = new Set(state.waiting || []);
   const ratio = state.until && state.limit ? Math.min(1, leftMs / (state.limit * 1000)) : 0;
   document.querySelectorAll('#board .time').forEach(track => {
@@ -612,44 +1106,236 @@ el('clear').onclick = () => {
   pendingDiscard = null;
   paint();
 };
+function paintTarot() {
+  const box = el('tarot');
+  box.hidden = true;
+  if (box.hidden) return;
+  const mine = state.phase === 'gift' && state.seat === state.active;
+  el('tarotTitle').textContent = mine ? '三张都洗过，点哪张都不知道' : '牌还扣着，等翻开';
+  el('tarotPass').hidden = !mine;
+  const row = el('tarotRow');
+  const placed = tarotSpots((state.stage || 1) * 13 + (state.round || 1) * 7 + (state.match || 1) * 29);
+  const fresh = row.dataset.stage !== String(state.stage);
+  row.dataset.stage = String(state.stage);
+  row.replaceChildren();
+  for (let n = 0; n < 3; n++) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'tarot-card' + (fresh ? ' dealt' : '');
+    card.disabled = !mine;
+    card.style.left = placed[n].left.toFixed(1) + '%';
+    card.style.top = placed[n].top.toFixed(0) + 'px';
+    card.style.transform = 'rotate(' + placed[n].rot.toFixed(1) + 'deg)';
+    const mark = document.createElement('b');
+    mark.textContent = '？';
+    const cap = document.createElement('small');
+    cap.textContent = '未知';
+    card.append(mark, cap);
+    card.setAttribute('aria-label', '一张洗过的牌，翻开才知道能力');
+    card.onclick = () => act('pick', {n});
+    row.append(card);
+  }
+}
+function tarotSpots(seed) {
+  let n = seed || 1;
+  const next = () => {
+    n = (n * 1103515245 + 12345) >>> 0;
+    return n / 4294967296;
+  };
+  return mixSeats([0, 1, 2], seed).map(col => ({
+    left: col * 33 + next() * 2,
+    top: next() * 18,
+    rot: next() * 12 - 6
+  }));
+}
+function mixSeats(list, seed) {
+  const out = list.slice();
+  let n = seed || 1;
+  for (let i = out.length - 1; i > 0; i--) {
+    n = (n * 1103515245 + 12345) >>> 0;
+    const j = n % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+function fxLayer() {
+  let node = document.getElementById('fxLayer');
+  if (!node) {
+    node = document.createElement('div');
+    node.id = 'fxLayer';
+    document.body.append(node);
+  }
+  return node;
+}
+function motionOff() {
+  return matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function playMoments(previous, next) {
+  if (!previous || !next) return;
+  const mine = (next.burn || []).find(item => item.seat === next.seat && item.lost);
+  const burnKey = next.match + ':' + next.round + ':' + next.ashes;
+  if (mine && next.island === 'volcano' && next.ashes > previous.ashes && burnKey !== seenBurn) seenBurn = burnKey;
+  if (next.reveal?.length && previous.phase === 'doubt' && next.phase === 'discard') table?.burst?.(next.reveal);
+  const verdictKey = next.verdict ? String(next.verdict.stage) + next.verdict.mark : '';
+  if (next.verdict && verdictKey !== seenVerdict) seenVerdict = verdictKey;
+  if (!next.ability) seenPower = '';
+  else if (!previous.ability) seenPower = next.ability;
+}
+function showBurn(lost, got, previous, next) {
+  const layer = fxLayer();
+  const card = document.createElement('div');
+  card.className = 'burn-card ash';
+  card.innerHTML = '<b>' + lost + '</b><small>烧掉</small>';
+  layer.append(card);
+  const old = new Set((previous.hand || []).map(tile => tile.id));
+  const arrived = (next.hand || []).find(tile => !old.has(tile.id));
+  if (arrived) document.querySelector('#rack .tile[data-id="' + arrived.id + '"]')?.classList.add('ember');
+  const wait = motionOff() ? 600 : 740;
+  setTimeout(() => {
+    card.remove();
+    const drawn = document.createElement('div');
+    drawn.className = 'burn-card arrive';
+    drawn.innerHTML = '<b>' + got + '</b><small>补进</small>';
+    layer.append(drawn);
+    setTimeout(() => drawn.remove(), 800);
+  }, wait);
+}
+function showReveal(pairs) {
+  const layer = fxLayer();
+  for (const pair of pairs) {
+    for (let n = 0; n < 6; n++) {
+      const shard = document.createElement('span');
+      shard.className = 'shard';
+      shard.textContent = pair.fake;
+      layer.append(shard);
+      const angle = (Math.PI * 2 * n) / 6;
+      const dx = Math.cos(angle) * 110;
+      const dy = Math.sin(angle) * 80;
+      if (!motionOff()) shard.animate([
+        {transform: 'translate(-50%,-50%)', opacity: 1},
+        {transform: 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px)) scale(.4)', opacity: 0}
+      ], {duration: 700, easing: 'ease-out'});
+      setTimeout(() => shard.remove(), 800);
+    }
+    const real = document.createElement('div');
+    real.className = 'burn-card arrive';
+    real.innerHTML = '<b>' + pair.real + '</b><small>真字</small>';
+    layer.append(real);
+    setTimeout(() => real.remove(), 1100);
+  }
+}
+function showVerdict(verdict) {
+  const layer = fxLayer();
+  const stamp = document.createElement('div');
+  stamp.className = 'verdict ' + verdict.mark;
+  stamp.innerHTML = '<b>' + (verdict.mark === 'cross' ? '✕' : '✓') + '</b><small>' + verdict.name + ' · ' + verdict.text + '</small>';
+  layer.append(stamp);
+  if (!motionOff()) stamp.animate([
+    {transform: 'translate(-50%,-50%) scale(1.35)', opacity: 0},
+    {transform: 'translate(-50%,-50%) scale(1)', opacity: 1}
+  ], {duration: 280, easing: 'ease-out'});
+  setTimeout(() => stamp.remove(), 1600);
+}
+function showPower(ability, seat) {
+  const layer = fxLayer();
+  const card = document.createElement('div');
+  card.className = 'power-card';
+  const info = powers[ability] || {name: ability, kid: '全桌都看得见'};
+  card.innerHTML = '<b>' + info.name + '</b><small>' + info.kid + '</small>';
+  layer.append(card);
+  const target = document.querySelector('#flatSeats [data-seat="' + seat + '"]') || document.querySelector('#rack');
+  const end = target?.getBoundingClientRect();
+  if (end && !motionOff()) card.animate([
+    {left: '50%', top: '40%', transform: 'translate(-50%,-50%) rotateY(80deg)', opacity: .2},
+    {left: '50%', top: '40%', transform: 'translate(-50%,-50%)', opacity: 1, offset: .45},
+    {left: (end.left + end.width / 2) + 'px', top: (end.top + end.height / 2) + 'px', transform: 'translate(-50%,-50%) scale(.5)', opacity: 1}
+  ], {duration: 900, easing: 'ease-in-out', fill: 'forwards'});
+  setTimeout(() => card.remove(), 2400);
+}
 function seatName() {
   const name = el('nick').value.trim() || '牌友';
   el('nick').value = name;
   localStorage.nick = name;
   return name;
 }
-el('joinOpen').onclick = () => {
-  const box = el('joinBox');
-  box.hidden = !box.hidden;
-  if (!box.hidden) el('code').focus();
-};
-for (const op of ['create', 'join', 'solo']) {
-  el(op).onclick = () => {
-    const name = seatName();
-    const data = {name};
-    if (op === 'join') {
-      data.code = el('code').value.trim();
-      if (!data.code) {
-        el('joinBox').hidden = false;
-        el('code').focus();
-        say('请填写六位房号');
-        return;
-      }
-    }
-    act(op, data);
-  };
+el('tarotPass').onclick = () => act('pass');
+let joining = false;
+function setJoin(on) {
+  joining = on;
+  el('joinBox').hidden = !on;
+  el('create').textContent = on ? '进入好友房' : '创建好友房';
+  el('joinOpen').textContent = on ? '取消加入' : '加入房间';
+  if (on) el('code').focus();
 }
+el('joinOpen').onclick = () => setJoin(!joining);
+function enter(op) {
+  const name = seatName();
+  const data = {name, wait: true};
+  if (op !== 'join') {
+    data.mode = 'isle';
+    data.isle = 'plain';
+  }
+  if (op === 'join') {
+    data.code = el('code').value.trim();
+    if (!data.code) {
+      setJoin(true);
+      say('请填写六位房号');
+      return;
+    }
+  }
+  previewRole = '';
+  act(op, data);
+}
+el('create').onclick = () => enter(joining ? 'join' : 'create');
+el('solo').onclick = () => enter('solo');
 el('nick').addEventListener('keydown', event => {
-  if (event.key === 'Enter') el('solo').click();
+  if (event.key === 'Enter') el('create').click();
 });
 el('code').addEventListener('keydown', event => {
-  if (event.key === 'Enter') el('join').click();
+  if (event.key === 'Enter') enter('join');
 });
+const isleName = {plain: '平凡岛', volcano: '火山岛', lie: '谎言岛', night: '暗夜岛', swap: '置换岛'};
+el('rules').onclick = () => el('help').click();
+el('help').onclick = () => {
+  helpFocus = document.activeElement;
+  el('helpNow').textContent = state ? (coachHint(state) || '摸一张，点一张，再打出。') : '填写称呼，点开始，或创建好友房。';
+  el('helpScore').textContent = islandScore[state?.island] || '经典就是平凡岛。每局胡牌得 1 分，共三局。五岛排位共十局。';
+  el('helpSheet').showModal();
+};
+el('helpClose').onclick = () => {
+  el('helpSheet').close();
+  helpFocus?.focus?.();
+};
+el('helpSheet').addEventListener('click', event => {
+  if (event.target === el('helpSheet')) el('helpClose').click();
+});
+function openMask(tile) {
+  if (!tile?.phantom || tile.mask) return;
+  maskId = tile.id;
+  el('maskReal').textContent = tile.real || '';
+  el('maskFake').value = '';
+  el('maskSheet').showModal();
+  el('maskFake').focus();
+}
+el('maskOk').onclick = () => {
+  const glyph = [...el('maskFake').value].slice(-1)[0] || '';
+  if (!/^\p{Script=Han}$/u.test(glyph)) {
+    say('假字要写一个汉字，确认以后不能改');
+    return;
+  }
+  const id = maskId;
+  el('maskSheet').close();
+  act('mask', {id, glyph});
+};
+el('maskCancel').onclick = () => el('maskSheet').close();
 el('emote').onclick = () => {
+  if (state?.night) {
+    say('暗夜岛不能发表情');
+    return;
+  }
   pokeAudio();
   el('emoteBox').hidden = !el('emoteBox').hidden;
-  if (state) renderEmotes(state);
-  if (!el('emoteBox').hidden) el('emoteBox').scrollIntoView({block: 'nearest'});
+  if (state && !el('emoteBox').hidden) renderEmotes(state);
 };
 el('invite').onclick = async () => {
   const link = location.href;
@@ -677,10 +1363,84 @@ el('addWord').onclick = async () => {
 el('word').addEventListener('keydown', event => {
   if (event.key === 'Enter') el('addWord').click();
 });
-el('home').onclick = () => location.assign('/');
-document.addEventListener('pointerdown', () => {
+async function leaveTable() {
+  if (state && !['lobby', 'ended', 'finished'].includes(state.phase)) {
+    say('这一局还没结束');
+    return;
+  }
+  const current = state;
+  if (current?.code) {
+    try {
+      await api({op: 'leave', code: current.code, stage: current.stage, match: current.match});
+    } catch (error) {
+      say(error.message);
+      return;
+    }
+  }
+  generation++;
+  delete localStorage.role;
+  previewRole = '';
+  el('sideMore').open = false;
+  el('emoteBox').hidden = true;
+  el('poke').hidden = true;
+  state = null;
+  signature = '';
+  order = [];
+  selected = null;
+  pendingDiscard = null;
+  pendingDelete = null;
+  el('stage').hidden = true;
+  el('dock').hidden = true;
+  el('app').classList.remove('playing', 'live', 'lobby');
+  el('entry').hidden = false;
+  window.tableAudio?.gate?.();
+  if (el('soundToggle')) el('top').appendChild(el('soundToggle'));
+  history.replaceState(null, '', location.pathname);
+}
+el('home').onclick = () => leaveTable();
+document.addEventListener('pointerdown', event => {
   pokeAudio();
+  const menu = el('poke');
+  if (!menu.hidden && !menu.contains(event.target)) menu.hidden = true;
 }, {passive: true});
+document.addEventListener('keydown', event => {
+  if (event.target.matches('input, textarea')) return;
+  if (state?.phase === 'lobby' && state.host && !state.launchAt && event.key === 'Enter') {
+    event.preventDefault();
+    beginLaunch();
+    return;
+  }
+  if (state?.phase === 'lobby' && state.host && state.launchAt && (event.key === 'b' || event.key === 'B')) {
+    event.preventDefault();
+    launchSent = false;
+    act('hold');
+    return;
+  }
+  if (event.key === 'Escape') {
+    el('poke').hidden = true;
+    el('emoteBox').hidden = true;
+    if (el('helpSheet').open) el('helpClose').click();
+    selected = null;
+    pendingDiscard = null;
+    aimSeat = null;
+    pair = [];
+    if (state) paint();
+    return;
+  }
+  if (!state?.hand?.length) return;
+  const index = Number(event.key);
+  if (index >= 1 && index <= Math.min(8, order.length)) {
+    selected = order[index - 1];
+    pendingDiscard = null;
+    paint();
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+    const at = Math.max(0, order.indexOf(selected));
+    const next = event.key === 'ArrowRight' ? Math.min(order.length - 1, at + 1) : Math.max(0, at - 1);
+    selected = order[next];
+    paint();
+  }
+});
+window.addEventListener('resize', () => { if (state) paint(); });
 window.visualViewport?.addEventListener('resize', liftForKeyboard);
 window.visualViewport?.addEventListener('scroll', liftForKeyboard);
 
@@ -697,6 +1457,7 @@ async function poll(code) {
     else {
       el('booting').hidden = true;
       el('entry').hidden = false;
+      if (codeFromLink) setJoin(true);
       el('app').classList.remove('playing');
       say(error.message);
     }
@@ -705,7 +1466,8 @@ async function poll(code) {
   }
 }
 if (codeFromLink) poll(codeFromLink);
-setInterval(() => { if (state && !document.hidden) poll(state.code); }, 1200);
+setInterval(() => { if (state && !document.hidden) poll(state.code); }, 500);
+setInterval(() => { if (state?.launchAt) paintDeploy(); }, 100);
 setInterval(clock, 500);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state) poll(state.code); });
 window.addEventListener('online', () => { if (state) poll(state.code); });

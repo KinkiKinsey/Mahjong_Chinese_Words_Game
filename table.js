@@ -1,5 +1,50 @@
 import * as THREE from 'three';
+import {buildIsland} from './island-stage.js';
+import {transition} from './scene.js';
 import {avatarCanvas} from './skin.js';
+
+const ROLE_AT = {afei: 0, qingxu: 1, chengye: 2, yinlv: 3};
+const portraits = new Map();
+const roleFaces = new Map();
+const portraitWatchers = new Set();
+for (const id of Object.keys(ROLE_AT)) {
+  const img = new Image();
+  img.onload = () => {
+    roleFaces.delete(id);
+    for (const fn of portraitWatchers) fn();
+  };
+  img.src = '/cast/' + id + '-head.jpg';
+  portraits.set(id, img);
+}
+function roleCanvas(role) {
+  const img = portraits.get(role);
+  if (!img?.complete || !img.naturalWidth) return null;
+  if (roleFaces.has(role)) return roleFaces.get(role);
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 400;
+  const ctx = canvas.getContext('2d');
+  const scale = Math.max(320 / img.naturalWidth, 400 / img.naturalHeight);
+  const w = img.naturalWidth * scale;
+  const h = img.naturalHeight * scale;
+  ctx.drawImage(img, (320 - w) / 2, (400 - h) / 2, w, h);
+  roleFaces.set(role, canvas);
+  return canvas;
+}
+function maskCanvas() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#292f43';
+  ctx.fillRect(0, 0, 128, 160);
+  ctx.fillStyle = '#fff4d9';
+  ctx.font = '64px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('匿', 64, 80);
+  return canvas;
+}
 
 const SEAT_R = 3.05;
 const SEATS = [
@@ -94,7 +139,7 @@ function sentenceSlots(n) {
 
 export function createTable(canvas, hooks) {
   const phone = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
-  const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false, powerPreference: 'high-performance'});
+  const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true, powerPreference: 'high-performance'});
   renderer.setClearColor(0x102e27, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -142,6 +187,14 @@ export function createTable(canvas, hooks) {
   felt.rotation.x = -Math.PI / 2;
   felt.receiveShadow = true;
   scene.add(felt);
+  const backdrop = new THREE.Mesh(
+    new THREE.PlaneGeometry(18, 10),
+    new THREE.MeshBasicMaterial({color: 0xffffff})
+  );
+  backdrop.position.set(0, 3.5, -7.2);
+  scene.add(backdrop);
+  const backdropTex = new Map();
+  const backdropLoader = new THREE.TextureLoader();
 
   const woodMat = new THREE.MeshStandardMaterial({map: surfaceTexture("wood", maxAniso), roughness: 0.52, metalness: 0.04});
   const rim = new THREE.Mesh(new THREE.RingGeometry(5.02, 5.82, 72), woodMat);
@@ -182,8 +235,9 @@ export function createTable(canvas, hooks) {
   const tileGeo = roundedTile(TILE_W, TILE_H, TILE_T);
   const sideMat = new THREE.MeshStandardMaterial({color: 0xf4efe4, roughness: 0.46, metalness: 0.03});
   const backTex = backTexture(maxAniso);
-  const backMat = new THREE.MeshStandardMaterial({map: backTex, color: 0xf7f2e7, roughness: 0.58, metalness: 0.02});
-  const wallMat = new THREE.MeshStandardMaterial({map: backTex, color: 0xf7f2e7, roughness: 0.58, metalness: 0.02, emissive: 0xd7b56a, emissiveIntensity: 0});
+  const backMat = new THREE.MeshStandardMaterial({map: backTex, color: 0xffffff, roughness: 0.58, metalness: 0.02});
+  const wallMat = new THREE.MeshStandardMaterial({map: backTex, color: 0xffffff, roughness: 0.58, metalness: 0.02, emissive: 0xd7b56a, emissiveIntensity: 0});
+  const coverTex = new Map();
   const faceCache = new Map();
 
   function faceMaterial(glyph) {
@@ -203,6 +257,8 @@ export function createTable(canvas, hooks) {
     new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0)
   ));
   const meshes = new Map();
+  const fx = [];
+  const powerFace = {trade: '对调', recast: '重铸', blind: '盲换'};
   const labels = [];
   const pickables = [];
   const raycaster = new THREE.Raycaster();
@@ -227,6 +283,48 @@ export function createTable(canvas, hooks) {
     phone
   };
 
+  let environment = null;
+  let effectUntil = 0;
+  const cardGeo = new THREE.BoxGeometry(0.74, 1.18, 0.05);
+  let tarotCover = null;
+  const tarotFaces = new Map();
+  function tarotCoverMaterial() {
+    if (!tarotCover) {
+      tarotCover = new THREE.MeshStandardMaterial({
+        map: tarotCoverTexture(maxAniso), color: 0xfff8ea, roughness: 0.42, metalness: 0.28
+      });
+    }
+    return tarotCover;
+  }
+  function tarotFaceMaterial(ability, underside) {
+    const key = underside ? ability + ':under' : ability;
+    if (!tarotFaces.has(key)) {
+      const map = tarotFaceTexture(ability, maxAniso);
+      if (underside) {
+        const src = map.image;
+        const canvas = document.createElement('canvas');
+        canvas.width = src.width;
+        canvas.height = src.height;
+        const pen = canvas.getContext('2d');
+        pen.translate(canvas.width, canvas.height);
+        pen.rotate(Math.PI);
+        pen.drawImage(src, 0, 0);
+        const turned = new THREE.CanvasTexture(canvas);
+        turned.colorSpace = THREE.SRGBColorSpace;
+        turned.anisotropy = maxAniso;
+        tarotFaces.set(key, new THREE.MeshStandardMaterial({
+          map: turned, color: 0xfffaf0, roughness: 0.38, metalness: 0.18,
+          emissive: new THREE.Color(0xffe0a0), emissiveIntensity: 0.2
+        }));
+      } else {
+        tarotFaces.set(key, new THREE.MeshStandardMaterial({
+          map, color: 0xfffaf0, roughness: 0.38, metalness: 0.18,
+          emissive: new THREE.Color(0xffe0a0), emissiveIntensity: 0.2
+        }));
+      }
+    }
+    return tarotFaces.get(key);
+  }
   function myTurn() {
     return api.state && api.state.seat === api.state.active;
   }
@@ -241,18 +339,24 @@ export function createTable(canvas, hooks) {
   }
 
   function namePlace(rel) {
-    const tight = window.innerWidth < 820;
-    if (!tight) {
-      return {outward: rel === 0 ? 0.95 : 0.82, side: 0.78, yLabel: rel === 0 ? 0.55 : 1.02, yAvatar: rel === 0 ? 0.78 : 1.22, labelScale: 1, avatar: [0.52, 0.66]};
-    }
     const sideSeat = rel === 1 || rel === 3;
+    if (viewKind() === 'desktop') {
+      return {
+        outward: sideSeat ? 0.22 : rel === 2 ? 0.48 : 0.9,
+        side: 0,
+        yLabel: sideSeat ? 1.62 : rel === 2 ? 1.48 : 0.52,
+        yAvatar: sideSeat ? 1.18 : rel === 2 ? 1.08 : 0.76,
+        labelScale: sideSeat ? 0.82 : 0.92,
+        avatar: sideSeat ? [0.58, 0.74] : [0.54, 0.68]
+      };
+    }
     return {
-      outward: rel === 0 ? 0.7 : sideSeat ? -2.2 : -1.45,
-      side: 0,
-      yLabel: rel === 0 ? 0.62 : sideSeat ? 0.95 : 1.55,
-      yAvatar: rel === 0 ? 0.84 : sideSeat ? 1.42 : 1.95,
-      labelScale: sideSeat ? 0.5 : 0.7,
-      avatar: sideSeat ? [0.34, 0.44] : [0.4, 0.5]
+      outward: sideSeat ? -0.7 : rel === 2 ? 0.18 : 0.45,
+      side: sideSeat ? -0.15 : 0,
+      yLabel: sideSeat ? 1.28 : rel === 2 ? 1.18 : 0.62,
+      yAvatar: sideSeat ? 0.92 : rel === 2 ? 0.82 : 0.84,
+      labelScale: sideSeat ? 0.62 : 0.72,
+      avatar: sideSeat ? [0.46, 0.58] : [0.42, 0.52]
     };
   }
 
@@ -266,8 +370,13 @@ export function createTable(canvas, hooks) {
     labels.push(sprite);
   }
 
-  function addAvatar(seat, rel) {
-    const tex = new THREE.CanvasTexture(avatarCanvas(seat));
+  portraitWatchers.add(() => {
+    api.labelKey = '';
+    api.dirty = true;
+  });
+
+  function addAvatar(person, seat, rel) {
+    const tex = new THREE.CanvasTexture(api.state?.night ? maskCanvas() : (roleCanvas(person?.role) || avatarCanvas(seat)));
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false}));
@@ -283,37 +392,224 @@ export function createTable(canvas, hooks) {
   function makeMesh(record) {
     let materials;
     let ownMat = null;
+    if (record.tarot) {
+      const cover = tarotCoverMaterial();
+      const edge = new THREE.MeshStandardMaterial({color: 0xe8c98a, metalness: 0.55, roughness: 0.35});
+      materials = [edge, edge, edge, edge, cover, cover];
+      const mesh = new THREE.Mesh(cardGeo, materials);
+      mesh.renderOrder = 2;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.ownMat = null;
+      mesh.userData.target = new THREE.Vector3();
+      mesh.userData.faceKey = '';
+      mesh.userData.shown = '';
+      return mesh;
+    }
     if (record.wall) materials = [sideMat, sideMat, sideMat, sideMat, wallMat, wallMat];
     else if (!record.glyph) materials = [sideMat, sideMat, sideMat, sideMat, backMat, backMat];
     else {
       const face = faceMaterial(record.glyph);
+      let edge = sideMat;
+      if (record.phantom) {
+        edge = sideMat.clone();
+        edge.emissive = new THREE.Color(0x8b4dff);
+        edge.emissiveIntensity = 0.7;
+        ownMat = edge;
+      }
       if (record.claim) {
         ownMat = face.clone();
         ownMat.emissive = new THREE.Color(0xc8922a);
         ownMat.emissiveIntensity = 0.2;
         materials = [sideMat, sideMat, sideMat, sideMat, ownMat, backMat];
-      } else materials = [sideMat, sideMat, sideMat, sideMat, face, backMat];
+      } else materials = [edge, edge, edge, edge, face, backMat];
     }
     const mesh = new THREE.Mesh(tileGeo, materials);
     mesh.castShadow = !record.wall;
     mesh.receiveShadow = true;
     mesh.userData.ownMat = ownMat;
     mesh.userData.target = new THREE.Vector3();
+    mesh.userData.faceKey = record.glyph || '';
+    mesh.userData.shown = record.shown || '';
     return mesh;
   }
 
+  const dropEdge = new THREE.MeshStandardMaterial({
+    color: 0x4a1212, emissive: new THREE.Color(0xff2a22), emissiveIntensity: 1.6, roughness: 0.35
+  });
+  function markDrop(mesh, on) {
+    if (!!mesh.userData.dropOn === on) return;
+    mesh.userData.dropOn = on;
+    if (on) {
+      if (!mesh.userData.baseEdge) mesh.userData.baseEdge = mesh.material[0];
+      for (let i = 0; i < 4; i++) mesh.material[i] = dropEdge;
+      const lines = new THREE.LineSegments(
+        new THREE.EdgesGeometry(mesh.geometry),
+        new THREE.LineBasicMaterial({color: 0xff3b30})
+      );
+      lines.scale.set(1.08, 1.06, 1.5);
+      mesh.add(lines);
+      mesh.userData.dropLines = lines;
+    } else if (mesh.userData.dropLines) {
+      const edge = mesh.userData.baseEdge || sideMat;
+      for (let i = 0; i < 4; i++) mesh.material[i] = edge;
+      mesh.remove(mesh.userData.dropLines);
+      mesh.userData.dropLines.geometry.dispose();
+      mesh.userData.dropLines.material.dispose();
+      mesh.userData.dropLines = null;
+    }
+  }
   function dropMesh(mesh) {
     scene.remove(mesh);
+    if (mesh.userData.dropLines) {
+      mesh.userData.dropLines.geometry.dispose();
+      mesh.userData.dropLines.material.dispose();
+    }
     if (mesh.userData.ownMat) mesh.userData.ownMat.dispose();
   }
 
+  function mixSeats(list, seed) {
+    const out = list.slice();
+    let n = seed || 1;
+    for (let i = out.length - 1; i > 0; i--) {
+      n = (n * 1103515245 + 12345) >>> 0;
+      const j = n % (i + 1);
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+
+  function visualRel(state, seat) {
+    if (!state.night || seat === state.seat) return (seat - state.seat + 4) % 4;
+    const others = [0, 1, 2, 3].filter(index => index !== state.seat);
+    const mixed = mixSeats(others, (state.stage || 1) * 17 + (state.round || 1));
+    return [3, 2, 1][mixed.indexOf(seat)];
+  }
+
+  function rackQuat(out) {
+    const aim = out.clone();
+    if (aim.lengthSq() < 1e-8) aim.set(0, 0, 1);
+    aim.y = 0.46;
+    return basisQuat(aim.normalize(), new THREE.Vector3(0, 1, 0));
+  }
+
+  function ignite(mesh) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 192;
+    canvas.height = 248;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex, emissive: new THREE.Color(0xff6a1a), emissiveIntensity: 0.9, roughness: 0.55,
+      transparent: true, opacity: 1
+    });
+    mesh.material[4] = mat;
+    mesh.material[5] = mat;
+    if (mesh.userData.ownMat && mesh.userData.ownMat !== mat) mesh.userData.ownMat.dispose();
+    mesh.userData.ownMat = mat;
+    mesh.userData.burnCanvas = canvas;
+    mesh.userData.burnTex = tex;
+    mesh.userData.burnGlyph = mesh.userData.shown || '';
+    mesh.userData.burning = performance.now();
+    mesh.userData.burnHold = 2400;
+    mesh.userData.target = new THREE.Vector3(0, 1.62, 1.55);
+    mesh.quaternion.copy(rackQuat(new THREE.Vector3(0, 0, 1)));
+    mesh.scale.setScalar(1.7);
+    paintBurn(canvas, mesh.userData.burnGlyph, 0);
+  }
+
+  function cloneMats(mesh) {
+    mesh.userData.fadeMats = mesh.material.map(mat => {
+      const clone = mat.clone();
+      clone.transparent = true;
+      clone.opacity = mat.opacity ?? 1;
+      return clone;
+    });
+    mesh.material = mesh.userData.fadeMats;
+  }
+
+  function beginReveal(mesh, ability, holdCamera) {
+    if (mesh.userData.reveal) return;
+    cloneMats(mesh);
+    mesh.userData.flip = performance.now();
+    mesh.userData.forMe = !!holdCamera;
+    mesh.userData.holdSky = !!holdCamera;
+    mesh.userData.ability = ability || '';
+    mesh.userData.reveal = true;
+    mesh.userData.baseQuat = mesh.quaternion.clone();
+    mesh.userData.until = performance.now() + 1680;
+    scene.add(mesh);
+    fx.push(mesh);
+    api.moving = true;
+  }
+
+  function cardLay() {
+    return flatUp.clone();
+  }
+
+  function giftShot() {
+    const aspect = camera.aspect || 1;
+    const phone = aspect < 0.9;
+    return {
+      fov: phone ? 58 : 42,
+      height: phone ? 5.7 : 6.5,
+      y: 1.12,
+      z: 0.18,
+      gap: phone ? 0.96 : 1.52,
+      scale: phone ? 1.02 : 1.46
+    };
+  }
+
+  function seatPoint(state, seat, inset = 0.7, y = 0.5) {
+    const rel = visualRel(state, seat);
+    const place = SEATS[rel];
+    return new THREE.Vector3(place.x * inset, y, place.z * inset);
+  }
+
+  function throwTile(from, to, next) {
+    const mesh = makeMesh({});
+    mesh.position.copy(from);
+    mesh.quaternion.copy(flatUp);
+    const hop = 0.52;
+    mesh.userData.ball = {
+      v: new THREE.Vector3((to.x - from.x) / hop, 3.1, (to.z - from.z) / hop),
+      floor: to.y,
+      to: to.clone(),
+      next: next ? next.clone() : null,
+      bounced: false
+    };
+    mesh.userData.target = to.clone();
+    mesh.userData.until = performance.now() + (next ? 1900 : 1200);
+    mesh.scale.setScalar(0.7);
+    scene.add(mesh);
+    fx.push(mesh);
+    api.moving = true;
+  }
+
+  function playMotion(state, motion) {
+    if (!motion || motion.id === api.motionId) return null;
+    api.motionId = motion.id;
+    if (motion.kind === 'trade') {
+      const midA = new THREE.Vector3(-0.24, 0.4, 0.12);
+      const midB = new THREE.Vector3(0.24, 0.4, 0.12);
+      throwTile(seatPoint(state, motion.from), midA, seatPoint(state, motion.to, 0.68));
+      throwTile(seatPoint(state, motion.to), midB, seatPoint(state, motion.from, 0.68));
+    } else if (motion.kind === 'recast') {
+      throwTile(seatPoint(state, motion.seat, 0.72, 0.62), new THREE.Vector3(-0.26, 0.38, 0.08));
+      throwTile(seatPoint(state, motion.seat, 0.66, 0.62), new THREE.Vector3(0.26, 0.38, 0.08));
+    }
+    return motion;
+  }
+
   function apply(state, local, quiet) {
+    const event = api.state && transition(api.state, state);
+    if (['ember', 'trade', 'reveal'].includes(event)) effectUntil = performance.now() + 700;
     api.state = state;
     api.local = local;
     const live = ['take', 'compose', 'discard', 'vote'].includes(state.phase);
     api.canDraw = live && state.phase === 'take' && state.seat === state.active && state.remaining > 0;
     api.canClaim = state.phase === 'take' && state.seat === state.active && state.river.length > 0;
-    const showSentence = Boolean(state.sentence) && ['vote', 'ended', 'finished'].includes(state.phase);
+    const showSentence = Boolean(state.sentence) && ['vote', 'doubt', 'guess', 'ended', 'finished'].includes(state.phase);
     const opening = !quiet && !api.hadTiles && state.hand.length >= 7;
     if (state.hand.length) api.hadTiles = true;
     const prev = api.prev;
@@ -347,43 +643,119 @@ export function createTable(canvas, hooks) {
 
     const ids = (local.order && local.order.length) ? local.order : state.hand.map(tile => tile.id);
     const mineSlots = rackSlots(0, ids.length);
-    const mineQuat = basisQuat(camera.position.clone().sub(new THREE.Vector3(0, 0.4, SEATS[0].z)), new THREE.Vector3(0, 1, 0));
+    const mineQuat = rackQuat(new THREE.Vector3(0, 0, 1));
     ids.forEach((id, i) => {
       const tile = state.hand.find(item => item.id === id);
       if (!tile || !mineSlots[i]) return;
       const pos = mineSlots[i].clone();
       if (id === local.fresh && i === ids.length - 1) pos.x += .15;
       const leaving = (state.gone || []).includes(tile.g);
+      const dropping = Array.isArray(local.pair) && local.pair.includes(id);
       if (id === local.pending) pos.set(0, 0.66, 1.05);
+      else if (dropping) pos.y += 0.22;
       else if (leaving) pos.y += 0.2;
       else if (id === local.selected) pos.y += 0.16;
-      records.push({key: 'mine:' + id, glyph: tile.g, pos, quat: mineQuat, scale: 1.08, action: 'tile', id});
+      const face = tile.phantom
+        ? (tile.mask ? 'frac:' + tile.mask + ':' + tile.real : 'blank:' + tile.real)
+        : tile.g;
+      records.push({
+        key: 'mine:' + id, glyph: face, shown: tile.g, phantom: !!tile.phantom,
+        pos, quat: mineQuat, scale: 1.08, action: 'tile', id, drop: dropping
+      });
     });
 
     for (let seat = 0; seat < 4; seat++) {
       if (seat === state.seat) continue;
-      const rel = (seat - state.seat + 4) % 4;
-      const n = state.counts?.[seat] || 0;
+      const rel = visualRel(state, seat);
+      const n = state.night ? 7 : (state.counts?.[seat] || 0);
       const slots = rackSlots(rel, n);
-      const anchor = new THREE.Vector3(SEATS[rel].x, 0.4, SEATS[rel].z);
-      const backQuat = basisQuat(anchor.clone().sub(camera.position), new THREE.Vector3(0, 1, 0));
+      const backQuat = rackQuat(SEATS[rel].out);
       for (let i = 0; i < n; i++) {
         records.push({key: `opp:${rel}:${i}`, pos: slots[i], quat: backQuat, scale: 1, action: ''});
       }
     }
 
+    if (state.phase === 'gift' && state.seat === state.active) {
+      const order = mixSeats([0, 1, 2], (state.stage || 1) * 13 + (state.round || 1) * 7 + (state.match || 1) * 29);
+      const shot = giftShot();
+      order.forEach((serverIndex, visual) => {
+        records.push({
+          key: 'gift:' + serverIndex,
+          tarot: true,
+          pos: new THREE.Vector3((visual - 1) * shot.gap, shot.y, shot.z),
+          quat: cardLay(),
+          scale: shot.scale,
+          action: 'gift',
+          gift: serverIndex
+        });
+      });
+    }
+
+    for (const seat of state.lids || []) {
+      const rel = visualRel(state, seat);
+      const place = SEATS[rel];
+      records.push({
+        key: 'lid:' + seat,
+        pos: new THREE.Vector3(place.x * 0.6, 0.3, place.z * 0.6),
+        quat: flatUp,
+        scale: 0.72,
+        action: ''
+      });
+    }
+
+    const revealing = !!(state.ability && !api.flipped && state.phase !== 'gift' && (api.flipId != null || state.seat === state.active));
     const keep = new Set(records.map(record => record.key));
+    const lost = (state.burn || []).find(item => item.seat === state.seat && item.lost)?.lost;
+    const got = (state.burn || []).find(item => item.seat === state.seat && item.got)?.got;
+    const motion = playMotion(state, state.motion);
     for (const [key, mesh] of meshes) {
-      if (!keep.has(key)) {
-        dropMesh(mesh);
+      if (keep.has(key)) continue;
+      if (mesh.userData.burning) continue;
+      if (key.startsWith('gift:') && revealing) {
+        const index = Number(key.slice(5));
+        beginReveal(mesh, index === api.flipId ? state.ability : '', true);
         meshes.delete(key);
+        continue;
       }
+      if (key.startsWith('lid:') && motion?.kind === 'blind') {
+        const seat = Number(key.slice(4));
+        const dest = seat === motion.from ? motion.to : seat === motion.to ? motion.from : seat;
+        mesh.userData.ball = {
+          v: new THREE.Vector3(),
+          floor: 0.45,
+          to: seatPoint(state, dest, dest === seat ? 0.92 : 0.68, 0.45),
+          next: null,
+          bounced: false
+        };
+        const hop = 0.5;
+        mesh.userData.ball.v.set(
+          (mesh.userData.ball.to.x - mesh.position.x) / hop,
+          2.8,
+          (mesh.userData.ball.to.z - mesh.position.z) / hop
+        );
+        mesh.userData.until = performance.now() + 1300;
+        meshes.delete(key);
+        fx.push(mesh);
+        continue;
+      }
+      if (key.startsWith('mine:') && lost && mesh.userData.shown === lost) {
+        ignite(mesh);
+        effectUntil = performance.now() + 3400;
+        continue;
+      }
+      dropMesh(mesh);
+      meshes.delete(key);
     }
     pickables.length = 0;
     api.claimMesh = null;
     const discarder = prev ? prev.active : state.active;
     for (const record of records) {
       let mesh = meshes.get(record.key);
+      if (mesh && record.glyph && mesh.userData.faceKey !== record.glyph && !record.tarot) {
+        mesh.material[4] = faceMaterial(record.glyph);
+        mesh.userData.faceKey = record.glyph;
+        mesh.userData.shown = record.shown || '';
+      }
       const born = !mesh;
       if (!mesh) {
         mesh = makeMesh(record);
@@ -399,7 +771,14 @@ export function createTable(canvas, hooks) {
         } else if (!quiet && record.key.startsWith('river:') && riverGrew) {
           const rel = ((discarder ?? state.seat) - state.seat + 4) % 4;
           const seat = SEATS[rel];
-          spawn = new THREE.Vector3(seat.x, 0.7, seat.z);
+          spawn = state.night ? new THREE.Vector3(0, 0.8, 0.3) : new THREE.Vector3(seat.x, 0.7, seat.z);
+        } else if (!quiet && record.tarot) {
+          spawn = new THREE.Vector3(record.pos.x, record.pos.y + 0.85, record.pos.z);
+          silent = true;
+        } else if (!quiet && record.key.startsWith('lid:')) {
+          const seat = Number(record.key.slice(4));
+          const place = SEATS[visualRel(state, seat)];
+          spawn = new THREE.Vector3(place.x, 0.72, place.z);
         } else if (!quiet && record.key.startsWith('sent:')) {
           spawn = new THREE.Vector3(record.pos.x, 1.15, record.pos.z);
           silent = true;
@@ -407,37 +786,79 @@ export function createTable(canvas, hooks) {
         mesh.position.copy(spawn || record.pos);
         mesh.userData.flying = Boolean(spawn) && !silent;
         mesh.userData.silent = silent;
+        if (born && record.key.startsWith('mine:') && lost && got && record.shown === got) {
+          mesh.userData.arriveAt = performance.now() + 3500;
+          mesh.userData.flying = false;
+          mesh.position.set(0, 0.5, 1.48);
+        }
       }
       mesh.userData.target.copy(record.pos);
       mesh.userData.action = record.action;
       mesh.userData.tileId = record.id ?? null;
+      mesh.userData.gift = record.gift ?? null;
+      mesh.userData.shown = record.shown || mesh.userData.shown || '';
       mesh.userData.claim = Boolean(record.claim);
       mesh.userData.lock = false;
       mesh.quaternion.copy(record.quat);
       mesh.scale.setScalar(record.scale || 1);
+      if (record.key.startsWith('mine:')) markDrop(mesh, !!record.drop);
+      if (born && record.tarot) {
+        mesh.userData.popScale = record.scale || 1;
+        mesh.scale.setScalar((record.scale || 1) * 0.42);
+      }
+      if (born && record.key.startsWith('lid:')) {
+        const from = mesh.position.clone();
+        const hop = 0.48;
+        mesh.userData.ball = {
+          v: new THREE.Vector3((record.pos.x - from.x) / hop, 2.4, (record.pos.z - from.z) / hop),
+          floor: record.pos.y,
+          to: record.pos.clone(),
+          next: null,
+          bounced: false
+        };
+      }
       if (record.action) pickables.push(mesh);
       if (record.claim) api.claimMesh = mesh;
       if (born && record.key.startsWith('wall:')) mesh.userData.flying = false;
     }
 
-    cushions.forEach(cushion => cushion.material.color.set(0x1c5340));
     const labelKey = state.people.map((person, seat) => {
       const rel = (seat - state.seat + 4) % 4;
       const text = person ? person.name + (seat === state.seat ? '（我）' : '') : '空位';
-      return rel + text + (live && seat === state.active ? '1' : '0') + (window.innerWidth < 820 ? 't' : 'w');
+      return rel + text + (person?.role || '') + (state.night ? 'n' : '') + (live && seat === state.active ? '1' : '0') + viewKind() + (state.stage || 0);
     }).join('|');
     if (labelKey !== api.labelKey) {
       clearLabels();
       for (let seat = 0; seat < 4; seat++) {
         if (seat === state.seat) continue;
-        const rel = (seat - state.seat + 4) % 4;
+        const rel = visualRel(state, seat);
         const person = state.people[seat];
         const text = person ? person.name : '空位';
         addLabel(text, rel, live && seat === state.active);
-        if (person) addAvatar(seat, rel);
+        if (person) addAvatar(person, seat, rel);
       }
       api.labelKey = labelKey;
     }
+    if (revealing) api.flipped = true;
+    if (state.ability && state.ability !== api.powerShown && !api.flipped) {
+      api.powerShown = state.ability;
+      const token = makeMesh({tarot: true});
+      const actor = state.active >= 0 ? state.active : state.seat;
+      const place = SEATS[(actor - state.seat + 4) % 4];
+      const stand = rackQuat(place.out.clone().negate());
+      token.position.set(place.x * 0.62, 0.72, place.z * 0.62);
+      token.quaternion.copy(stand);
+      token.scale.setScalar(0.42);
+      beginReveal(token, state.ability, false);
+      token.userData.forMe = false;
+      token.userData.holdSky = false;
+    }
+    if (!state.ability) api.powerShown = '';
+    if (state.phase === 'gift') api.flipped = false;
+    if (state.verdict) showStamp(state.verdict);
+    else api.stampKey = '';
+    setMood(state.island || 'plain');
+    frameCamera();
     api.dirty = true;
     api.moving = true;
 
@@ -458,25 +879,104 @@ export function createTable(canvas, hooks) {
     api.dirty = true;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
-    if (camera.aspect < 0.9) {
-      const half = 28 * Math.PI / 180;
-      camera.fov = Math.min(74, 2 * Math.atan(Math.tan(half) / Math.max(0.45, camera.aspect)) * 180 / Math.PI);
-      camera.position.set(0, 3.65, 6.7);
-      camera.lookAt(0, 0.5, 2.2);
-    } else if (window.innerHeight < 520) {
-      camera.fov = 46;
-      camera.position.set(0, 3.35, 6.15);
-      camera.lookAt(0, 0.46, 1.7);
-    } else if (camera.aspect < 1.25) {
-      camera.fov = 44;
-      camera.position.set(0, 4.7, 6.55);
-      camera.lookAt(0, 0.28, 0.95);
+    frameCamera();
+    if (api.latest && !api.dragging) apply(api.latest.state, api.latest.local, true);
+  }
+
+  function viewKind() {
+    return (camera.aspect || 1) < 0.9 ? 'phone' : 'desktop';
+  }
+
+  function giftFraming() {
+    if (api.state?.phase === 'gift' && api.state.seat === api.state.active) return true;
+    return fx.some(mesh => mesh.userData.holdSky);
+  }
+
+  const skyPivot = new THREE.Vector3(0, 0, -5.15);
+  const skylineBox = {
+    plain: {top: 1.95, half: 5.6, far: -6.5},
+    volcano: {top: 1.35, half: 5.55, far: -7.0},
+    lie: {top: 3.35, half: 4.7, far: -7.1},
+    night: {top: 4.6, half: 6.8, far: -8.1},
+    swap: {top: 2.65, half: 4.3, far: -5.65}
+  };
+
+  function skyPoint(x, y, z, s) {
+    return new THREE.Vector3(
+      skyPivot.x + (x - skyPivot.x) * s,
+      skyPivot.y + (y - skyPivot.y) * s,
+      skyPivot.z + (z - skyPivot.z) * s
+    );
+  }
+
+  function fitSky() {
+    const sky = environment?.sky;
+    const phoneLayout = viewKind() === 'phone';
+    if (!sky) {
+      backdrop.position.set(0, 3.6, -9.5);
+      backdrop.scale.set(phoneLayout ? 1.15 : 1.35, 1.15, 1);
+      return;
+    }
+    const spec = skylineBox[api.builtIsland] || skylineBox.plain;
+    const targetY = phoneLayout ? 0.8 : 0.86;
+    const limitX = phoneLayout ? 0.88 : 0.9;
+    let lo = 0.42;
+    let hi = 1.08;
+    for (let i = 0; i < 14; i++) {
+      const s = (lo + hi) / 2;
+      const top = skyPoint(0, spec.top, spec.far, s);
+      const wing = skyPoint(spec.half, Math.max(0.4, spec.top * 0.4), spec.far, s);
+      const ndcTop = top.clone().project(camera);
+      const ndcWing = wing.clone().project(camera);
+      if (ndcTop.y > targetY || Math.abs(ndcWing.x) > limitX) hi = s;
+      else lo = s;
+    }
+    const s = lo;
+    sky.scale.setScalar(s);
+    sky.position.copy(skyPivot).multiplyScalar(1 - s);
+    const far = skyPoint(0, spec.top * 0.45, spec.far, s);
+    backdrop.position.set(0, Math.max(2.4, far.y * 0.55), far.z - 1.7);
+    backdrop.scale.set(phoneLayout ? 1.2 : 1.2 + Math.max(0, camera.aspect - 1) * 0.9, phoneLayout ? 1.3 : 1.08, 1);
+  }
+
+  function playEye() {
+    const aspect = camera.aspect || 1;
+    if (aspect < 0.9) {
+      const t = Math.min(1, Math.max(0, (aspect - 0.45) / 0.4));
+      return new THREE.Vector3(0, 5.35 - t * 0.55, 8.15 - t * 0.7);
+    }
+    const t = Math.min(1, Math.max(0, (aspect - 0.9) / 0.95));
+    return new THREE.Vector3(0, 5.45 - t * 0.7, 8.15 + t * 0.85);
+  }
+
+  function frameCamera() {
+    const aspect = camera.aspect || 1;
+    const gift = giftFraming();
+    camera.up.set(0, 1, 0);
+    if (aspect < 0.9) {
+      const t = Math.min(1, Math.max(0, (aspect - 0.45) / 0.4));
+      camera.fov = 72 - t * 8;
+      camera.position.set(0, 5.35 - t * 0.55, 8.15 - t * 0.7);
+      camera.lookAt(0, 0.5, 0.75);
     } else {
-      camera.fov = 40;
-      camera.position.set(0, 5.1, 6.85);
-      camera.lookAt(0, 0.2, 0.55);
+      const t = Math.min(1, Math.max(0, (aspect - 0.9) / 0.95));
+      camera.fov = 48 - t * 12;
+      camera.position.set(0, 5.45 - t * 0.7, 8.15 + t * 0.85);
+      camera.lookAt(0, 0.4 + t * 0.15, -0.35 + t * 0.2);
     }
     camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    fitSky();
+    if (gift) {
+      const shot = giftShot();
+      camera.up.set(0, 0, -1);
+      camera.fov = shot.fov;
+      camera.position.set(0, shot.height, shot.z);
+      camera.lookAt(0, shot.y, shot.z);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+    }
+    api.dirty = true;
   }
 
   function ndc(event) {
@@ -591,6 +1091,7 @@ export function createTable(canvas, hooks) {
     if (hit.userData.action === 'tile') hooks.onSelect(hit.userData.tileId);
     else if (hit.userData.action === 'draw') hooks.onDraw();
     else if (hit.userData.action === 'claim') hooks.onClaim();
+    else if (hit.userData.action === 'gift') hooks.onGift?.(hit.userData.gift);
   }
 
   canvas.addEventListener('pointerdown', onDown, {passive: false});
@@ -611,16 +1112,79 @@ export function createTable(canvas, hooks) {
 
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let lastFrame = performance.now();
+  function stepBall(mesh, dt) {
+    const ball = mesh.userData.ball;
+    if (!ball) return false;
+    ball.v.y += -12 * dt;
+    mesh.position.addScaledVector(ball.v, dt);
+    if (mesh.position.y <= ball.floor && ball.v.y < 0) {
+      mesh.position.y = ball.floor;
+      if (!ball.bounced) {
+        ball.v.y *= -0.32;
+        ball.v.x *= 0.35;
+        ball.v.z *= 0.35;
+        ball.bounced = true;
+      } else if (ball.next) {
+        const nxt = ball.next;
+        ball.next = null;
+        ball.to = nxt;
+        ball.floor = nxt.y;
+        ball.bounced = false;
+        mesh.userData.target?.copy?.(nxt);
+        const hop = 0.48;
+        ball.v.set((nxt.x - mesh.position.x) / hop, 2.7, (nxt.z - mesh.position.z) / hop);
+      } else {
+        mesh.position.copy(ball.to);
+        mesh.userData.target?.copy?.(ball.to);
+        mesh.userData.ball = null;
+      }
+    }
+    return true;
+  }
   function frame(now) {
     api.loop = requestAnimationFrame(frame);
     now = now || performance.now();
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
-    if (api.moving || api.dragging) {
+    for (const [key, mesh] of [...meshes]) {
+      if (!mesh.userData.burning) continue;
+      api.moving = true;
+      const age = now - mesh.userData.burning;
+      const hold = mesh.userData.burnHold || 2400;
+      if (mesh.userData.target && age < hold) mesh.position.lerp(mesh.userData.target, 0.12);
+      if (mesh.userData.burnCanvas) paintBurn(mesh.userData.burnCanvas, mesh.userData.burnGlyph, Math.min(1, age / (hold * 0.88)));
+      if (mesh.userData.burnTex) mesh.userData.burnTex.needsUpdate = true;
+      if (age >= hold) {
+        const u = Math.min(1, (age - hold) / 980);
+        mesh.position.y += 2.7 * dt;
+        mesh.position.z -= 0.42 * dt;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          mat.transparent = true;
+          mat.opacity = 1 - u;
+        }
+        if (u >= 1) {
+          dropMesh(mesh);
+          meshes.delete(key);
+        }
+      }
+    }
+    for (let i = fx.length - 1; i >= 0; i--) {
+      api.moving = true;
+        const gone = fx[i];
+        if (now > gone.userData.until) {
+        scene.remove(gone);
+        gone.userData.fadeMats?.forEach(mat => mat.dispose());
+        gone.userData.ownMat?.dispose();
+        fx.splice(i, 1);
+        if (gone.userData.forMe) frameCamera();
+      }
+    }
+    if (api.moving || api.dragging || fx.length) {
       const glide = reduceMotion.matches ? 1 : 1 - Math.exp(-14 * dt);
       let still = false;
       for (const mesh of meshes.values()) {
-        if (mesh.userData.lock) {
+        if (mesh.userData.lock || mesh.userData.burning || (mesh.userData.arriveAt && now < mesh.userData.arriveAt) || stepBall(mesh, dt)) {
           still = true;
           continue;
         }
@@ -633,9 +1197,58 @@ export function createTable(canvas, hooks) {
           }
         }
       }
+      const glideFx = reduceMotion.matches ? 1 : 1 - Math.exp(-8 * dt);
+      for (const mesh of fx) {
+        if (mesh.userData.ring) {
+          const pulse = 1 + Math.sin(now / 140) * 0.12;
+          mesh.scale.setScalar(pulse);
+          mesh.lookAt(camera.position);
+          still = true;
+        }
+        if (stepBall(mesh, dt)) still = true;
+        if (mesh.userData.reveal && mesh.userData.baseQuat) {
+          const age = now - mesh.userData.flip;
+          const spin = Math.min(1, age / 680);
+          const ease = spin * spin * (3 - 2 * spin);
+          mesh.quaternion.copy(mesh.userData.baseQuat).multiply(
+            new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), ease * Math.PI)
+          );
+          if (spin > 0.5 && mesh.userData.ability && !mesh.userData.shownFace) {
+            const face = tarotFaceMaterial(mesh.userData.ability, true).clone();
+            face.transparent = true;
+            face.opacity = mesh.material[5].opacity;
+            mesh.userData.fadeMats[5]?.dispose();
+            mesh.material[5] = face;
+            mesh.userData.fadeMats[5] = face;
+            mesh.userData.shownFace = true;
+          }
+          if (age > 760) {
+            const fade = Math.min(1, (age - 760) / 560);
+            for (const mat of mesh.material) mat.opacity = 1 - fade;
+            if (mesh.userData.holdSky) {
+              mesh.userData.holdSky = false;
+              frameCamera();
+            }
+          }
+          still = true;
+        }
+        if (!mesh.userData.ball && mesh.userData.target && mesh.position.distanceToSquared(mesh.userData.target) > 0.00004) {
+          mesh.position.lerp(mesh.userData.target, glideFx);
+          still = true;
+        }
+      }
+      for (const mesh of meshes.values()) {
+        if (!mesh.userData.popScale) continue;
+        const next = mesh.scale.x + (mesh.userData.popScale - mesh.scale.x) * glide;
+        mesh.scale.setScalar(next);
+        still = true;
+        if (Math.abs(next - mesh.userData.popScale) < 0.03) mesh.userData.popScale = 0;
+      }
       api.moving = still;
     }
-    if (!api.moving && !api.dragging && !api.canDraw && !api.canClaim && !api.dirty) return;
+    if (document.hidden || renderer.getContext().isContextLost()) return;
+    const ambient = environment && !reduceMotion.matches && environment.update(now / 1000, Math.max(0, (effectUntil - now) / 700));
+    if (!ambient && !api.moving && !api.dragging && !fx.length && !api.canDraw && !api.canClaim && !api.dirty) return;
     wallMat.emissiveIntensity = api.canDraw ? 0.12 + Math.sin(now / 220) * 0.1 : 0;
     if (api.claimMesh?.userData.ownMat) {
       api.claimMesh.userData.ownMat.emissiveIntensity = api.canClaim ? 0.18 + Math.sin(now / 160) * 0.22 : 0.04;
@@ -658,7 +1271,147 @@ export function createTable(canvas, hooks) {
     });
   }
 
+  const moods = {
+    plain: {floor: 0x0e2a24, felt: 0x1e6b56, cushion: 0x1e5844, sun: 0xffe4bd, ring: 0x8cdec8, sky: 0x10251f, cover: ['#3d8f78', '#0e3d34', '#d7c48a'], exposure: 1.05, sunI: 1.65},
+    volcano: {floor: 0x140806, felt: 0xd4652e, cushion: 0x8a3a28, sun: 0xffb15a, ring: 0xff6a2a, sky: 0x1a0c0a, cover: ['#c45a32', '#3a120c', '#ffd0a8'], exposure: 1.12, sunI: 1.8},
+    lie: {floor: 0x100818, felt: 0x7a5a96, cushion: 0x4a3860, sun: 0xddbaff, ring: 0xc9a6ff, sky: 0x140e1c, cover: ['#6a4d88', '#241430', '#e4d2ff'], exposure: 1.02, sunI: 1.35},
+    night: {floor: 0x060810, felt: 0x2a3348, cushion: 0x242c44, sun: 0x9eb0e8, ring: 0x6a7ab0, sky: 0x070b14, cover: ['#2a3358', '#0c1020', '#c5d0ea'], exposure: 0.7, sunI: 0.45},
+    swap: {floor: 0x1a140c, felt: 0xe2b15a, cushion: 0x6a4a28, sun: 0xffdc92, ring: 0xffc76c, sky: 0x16120c, cover: ['#e2b15a', '#6a4a18', '#fff1c2'], exposure: 1.08, sunI: 1.55}
+  };
+  let stampSprite = null;
+  function showStamp(verdict) {
+    const key = String(verdict.stage) + verdict.mark;
+    if (api.stampKey === key) return;
+    api.stampKey = key;
+    if (stampSprite) {
+      scene.remove(stampSprite);
+      stampSprite.material.map?.dispose();
+      stampSprite.material.dispose();
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const pen = canvas.getContext('2d');
+    pen.clearRect(0, 0, 256, 256);
+    pen.fillStyle = verdict.mark === 'cross' ? '#7a3cff' : '#3dcaa0';
+    pen.font = 'bold 150px sans-serif';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillText(verdict.mark === 'cross' ? '✕' : '✓', 128, 108);
+    pen.font = 'bold 28px "PingFang SC","Microsoft YaHei",sans-serif';
+    pen.fillStyle = '#fff6df';
+    pen.fillText(verdict.name || '', 128, 214);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    stampSprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false}));
+    const seat = Number.isInteger(verdict.seat) ? verdict.seat : api.state?.active;
+    const rel = api.state && Number.isInteger(seat) ? visualRel(api.state, seat) : 2;
+    const spot = namePlace(rel);
+    const place = SEATS[rel];
+    stampSprite.position.set(
+      place.x + place.out.x * spot.outward,
+      spot.yAvatar,
+      place.z + place.out.z * spot.outward
+    );
+    stampSprite.scale.set(1.15, 1.15, 1);
+    scene.add(stampSprite);
+    if (api.state?.island === 'night') {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.42, 0.04, 8, 32),
+        new THREE.MeshBasicMaterial({color: verdict.mark === 'cross' ? 0xc9a6ff : 0x7ddec4, transparent: true, opacity: 0.95})
+      );
+      ring.position.copy(stampSprite.position);
+      ring.lookAt(camera.position);
+      ring.userData.ring = true;
+      ring.userData.until = performance.now() + 2200;
+      scene.add(ring);
+      fx.push(ring);
+    }
+    api.dirty = true;
+    setTimeout(() => {
+      if (!stampSprite) return;
+      scene.remove(stampSprite);
+      stampSprite.material.map?.dispose();
+      stampSprite.material.dispose();
+      stampSprite = null;
+      api.dirty = true;
+    }, 1600);
+  }
+  function burst(pairs) {
+    for (const pair of pairs || []) {
+      for (let n = 0; n < 6; n++) {
+        const mesh = makeMesh({glyph: pair.fake});
+        const angle = (Math.PI * 2 * n) / 6;
+        mesh.position.set(Math.cos(angle) * 0.25, 0.8, Math.sin(angle) * 0.25);
+        mesh.quaternion.copy(flatUp);
+        mesh.userData.target = new THREE.Vector3(Math.cos(angle) * 2.1, 0.4, Math.sin(angle) * 1.3);
+        mesh.userData.until = performance.now() + 800;
+        mesh.scale.setScalar(0.72);
+        scene.add(mesh);
+        fx.push(mesh);
+      }
+      const real = makeMesh({glyph: pair.real});
+      real.position.set(0, 1.25, 0.15);
+      real.quaternion.copy(flatUp);
+      real.userData.target = new THREE.Vector3(0, 0.55, 0.15);
+      real.userData.until = performance.now() + 1100;
+      scene.add(real);
+      fx.push(real);
+    }
+    api.moving = true;
+    api.dirty = true;
+  }
+  const neutralFelt = surfaceTexture('linen', maxAniso);
+  const cloth = {plain: 0x247c77, volcano: 0x714844, lie: 0x64567e, night: 0x334561, swap: 0x376952};
+  function setMood(island) {
+    const key = moods[island] ? island : 'plain';
+    const mood = moods[key];
+    if (api.builtIsland !== key) {
+      environment?.dispose();
+      environment = buildIsland(key);
+      if (environment) scene.add(environment.group);
+      api.builtIsland = key;
+      effectUntil = 0;
+    }
+    scene.background = backdropTex.get(key) || new THREE.Color(mood.sky);
+    backdrop.visible = false;
+    renderer.setClearColor(mood.sky, 1);
+    floor.visible = false;
+    renderer.toneMappingExposure = mood.exposure;
+    floor.material.color.setHex(mood.floor);
+    felt.material.map = neutralFelt;
+    felt.material.color.setHex(cloth[key] || mood.felt);
+    cushions.forEach(cushion => cushion.material.color.setHex(mood.cushion));
+    sun.color.setHex(mood.sun);
+    sun.intensity = mood.sunI;
+    ring.material.color.setHex(mood.ring);
+    piping.material.color.setHex(mood.ring);
+    if (!coverTex.has(key)) coverTex.set(key, backTexture(maxAniso, mood.cover));
+    const cover = coverTex.get(key);
+    backMat.map = cover;
+    wallMat.map = cover;
+    backMat.needsUpdate = true;
+    wallMat.needsUpdate = true;
+    api.mood = key;
+    if (backdropTex.has(key)) {
+      scene.background = backdropTex.get(key);
+    } else if (api.loadingBackdrop !== key) {
+      api.loadingBackdrop = key;
+      backdropLoader.load('/scenes/' + key + '.jpg', tex => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        backdropTex.set(key, tex);
+        if (api.mood === key) {
+          scene.background = tex;
+          api.dirty = true;
+        }
+      });
+    }
+    api.dirty = true;
+  }
   return {
+    setMood,
+    burst,
+    armFlip(n) { api.flipId = n; },
     sync(state, local) {
       api.latest = {state, local};
       if (api.dragging) return;
@@ -702,7 +1455,7 @@ function surfaceTexture(kind, anisotropy) {
       3*Math.cos(64*(a+b)) + 2*Math.cos(64*(a-b));
     const grain = v + (seed/4294967296 - .5) * 10;
     const i = (y * 256 + x) * 4;
-    const base = wood ? [89,54,39] : [34,85,75];
+    const base = wood ? [89,54,39] : kind === 'linen' ? [220,216,206] : [214,208,196];
     for(let k=0;k<3;k++) image.data[i+k]=base[k]+grain;
     image.data[i+3]=255;
   }
@@ -715,27 +1468,173 @@ function surfaceTexture(kind, anisotropy) {
   return tex;
 }
 
+function paintBurn(canvas, glyph, progress) {
+  const c = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  c.clearRect(0, 0, w, h);
+  const wash = c.createLinearGradient(0, 0, w, h);
+  wash.addColorStop(0, '#fffaf0');
+  wash.addColorStop(1, '#dbc9a9');
+  c.fillStyle = wash;
+  c.fillRect(0, 0, w, h);
+  c.fillStyle = '#284239';
+  c.font = 'bold 112px "Songti SC","Noto Serif CJK SC","Microsoft YaHei",serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.globalAlpha = Math.max(0, 1 - progress * 1.4);
+  c.fillText(glyph || '', w / 2, h / 2, w - 28);
+  c.globalAlpha = 1;
+  const fireTop = h * (1 - Math.min(1, progress * 1.12));
+  const fire = c.createLinearGradient(0, fireTop, 0, h);
+  fire.addColorStop(0, 'rgba(255,236,170,0.2)');
+  fire.addColorStop(0.14, 'rgba(255,176,48,0.94)');
+  fire.addColorStop(0.48, 'rgba(232,72,16,0.97)');
+  fire.addColorStop(1, 'rgba(110,16,4,0.99)');
+  c.fillStyle = fire;
+  c.fillRect(0, fireTop, w, h - fireTop);
+  if (progress > 0.78) {
+    c.fillStyle = `rgba(255,110,22,${Math.min(1, (progress - 0.78) / 0.22)})`;
+    c.fillRect(0, 0, w, h);
+  }
+  const tongues = Math.min(1, progress * 1.25);
+  for (let i = 0; i < 6; i++) {
+    const x = (w * (i + 0.5)) / 6;
+    const tongue = h * (0.16 + (i % 3) * 0.07) * tongues;
+    c.fillStyle = i % 2 ? 'rgba(255,220,140,0.9)' : 'rgba(255,84,18,0.82)';
+    c.beginPath();
+    c.moveTo(x - 16, h);
+    c.quadraticCurveTo(x + (i - 2.5) * 4, h - tongue, x + 16, h);
+    c.fill();
+  }
+}
+
+function tarotCoverTexture(anisotropy) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 768;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#10211c';
+  c.fillRect(0, 0, 512, 768);
+  c.strokeStyle = '#e6c27a';
+  c.lineWidth = 6;
+  c.strokeRect(28, 28, 456, 712);
+  c.strokeRect(52, 52, 408, 664);
+  c.beginPath();
+  c.moveTo(256, 110);
+  c.lineTo(400, 384);
+  c.lineTo(256, 658);
+  c.lineTo(112, 384);
+  c.closePath();
+  c.stroke();
+  c.beginPath();
+  c.arc(256, 384, 72, 0, Math.PI * 2);
+  c.stroke();
+  c.beginPath();
+  c.arc(256, 384, 28, 0, Math.PI * 2);
+  c.stroke();
+  for (let n = 0; n < 8; n++) {
+    const a = (Math.PI * 2 * n) / 8;
+    c.beginPath();
+    c.moveTo(256 + Math.cos(a) * 96, 384 + Math.sin(a) * 96);
+    c.lineTo(256 + Math.cos(a) * 156, 384 + Math.sin(a) * 156);
+    c.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
+function tarotFaceTexture(ability, anisotropy) {
+  const spec = {
+    trade: {title: '对调', mark: '双环', line: '各换一张'},
+    recast: {title: '重铸', mark: '熔炉', line: '换两张'},
+    blind: {title: '盲换', mark: '月眼', line: '盖一张'}
+  }[ability] || {title: '能力', mark: '印', line: ''};
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 768;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#12151c';
+  c.fillRect(0, 0, 512, 768);
+  const rim = c.createLinearGradient(0, 0, 512, 768);
+  rim.addColorStop(0, '#d7c48a');
+  rim.addColorStop(0.5, '#9a7cff');
+  rim.addColorStop(1, '#7fd6c3');
+  c.strokeStyle = rim;
+  c.lineWidth = 14;
+  c.strokeRect(22, 22, 468, 724);
+  c.strokeStyle = '#e8d7a2';
+  c.lineWidth = 4;
+  c.beginPath();
+  if (ability === 'recast') {
+    c.moveTo(256, 120);
+    c.lineTo(360, 340);
+    c.lineTo(152, 340);
+    c.closePath();
+  } else if (ability === 'blind') {
+    c.arc(256, 230, 92, Math.PI * 0.15, Math.PI * 0.85, true);
+    c.moveTo(176, 268);
+    c.arc(256, 268, 80, Math.PI, 0);
+  } else {
+    c.arc(210, 240, 72, 0, Math.PI * 2);
+    c.moveTo(374, 240);
+    c.arc(302, 240, 72, 0, Math.PI * 2);
+  }
+  c.stroke();
+  c.fillStyle = '#f4efe2';
+  c.textAlign = 'center';
+  c.font = 'bold 54px "Songti SC","Noto Serif CJK SC",serif';
+  c.fillText(spec.mark, 256, 430);
+  c.font = 'bold 168px "Songti SC","Noto Serif CJK SC",serif';
+  c.fillText(spec.title, 256, 600);
+  c.font = 'bold 48px "Songti SC","Noto Serif CJK SC",serif';
+  c.fillText(spec.line, 256, 690);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
 function faceTexture(glyph, anisotropy) {
   const canvas = document.createElement('canvas');
   canvas.width=192; canvas.height=248;
   const c=canvas.getContext('2d'), wash=c.createLinearGradient(0,0,174,248);
   wash.addColorStop(0,'#fffaf0');wash.addColorStop(.65,'#f5ebd5');wash.addColorStop(1,'#dbc9a9');
   c.fillStyle=wash;c.fillRect(0,0,192,248);
-  c.strokeStyle='#b99d72';c.lineWidth=2;c.strokeRect(9,9,174,230);
-  c.fillStyle='#284239';c.font='bold 137px "Songti SC","Noto Serif CJK SC","Microsoft YaHei",serif';c.textAlign='center';c.textBaseline='middle';
-  c.shadowColor='#fff';c.shadowOffsetY=2;c.fillText(glyph,96,124,155);c.shadowOffsetY=0;
-  c.fillStyle='#a14d39';c.fillRect(149,208,13,13);
+  const lie = glyph.startsWith('frac:') || glyph.startsWith('blank:');
+  c.strokeStyle = lie ? '#8b4dff' : '#b99d72';
+  c.lineWidth = lie ? 8 : 2;
+  c.strokeRect(9,9,174,230);
+  c.textAlign='center';c.textBaseline='middle';
+  c.shadowColor='#fff';c.shadowOffsetY=2;
+  if (glyph.startsWith('frac:')) {
+    const [, fake, real] = glyph.split(':');
+    c.fillStyle='#241433';c.font='bold 108px "Songti SC","Noto Serif CJK SC","Microsoft YaHei",serif';
+    c.fillText(fake,96,96,150);
+    c.shadowOffsetY=0;c.fillStyle='#6a4a88';c.font='32px "Songti SC","Noto Serif CJK SC","Microsoft YaHei",serif';
+    c.fillText(real,96,188,90);
+  } else if (glyph.startsWith('blank:')) {
+    const real = glyph.split(':')[1] || '';
+    c.shadowOffsetY=0;c.fillStyle='#6a4a88';c.font='28px "Songti SC","Noto Serif CJK SC","Microsoft YaHei",serif';
+    c.fillText(real,96,196,80);
+  } else {
+    c.fillStyle='#284239';c.font='bold 137px "Songti SC","Noto Serif CJK SC","Microsoft YaHei",serif';
+    c.fillText(glyph,96,124,155);c.shadowOffsetY=0;
+    c.fillStyle='#a14d39';c.fillRect(149,208,13,13);
+  }
   const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=anisotropy;return tex;
 }
 
-function backTexture(anisotropy) {
+function backTexture(anisotropy, cover) {
+  const [top, bottom, line] = cover || ['#427c68', '#103f37', '#b9b68a'];
   const canvas=document.createElement('canvas');canvas.width=160;canvas.height=208;
   const c=canvas.getContext('2d'),wash=c.createLinearGradient(0,0,160,208);
-  wash.addColorStop(0,'#427c68');wash.addColorStop(1,'#103f37');c.fillStyle=wash;c.fillRect(0,0,160,208);
-  c.strokeStyle='#b9b68a';c.lineWidth=2;c.strokeRect(10,10,140,188);c.strokeRect(15,15,130,178);
+  wash.addColorStop(0, top);wash.addColorStop(1, bottom);c.fillStyle=wash;c.fillRect(0,0,160,208);
+  c.strokeStyle=line;c.lineWidth=2;c.strokeRect(10,10,140,188);c.strokeRect(15,15,130,178);
   c.translate(80,104);c.rotate(Math.PI/4);
   for(const n of [18,25,32])c.strokeRect(-n,-n,2*n,2*n);
-  c.fillStyle='#d0ab70';c.fillRect(-5,-5,10,10);
+  c.fillStyle=line;c.fillRect(-5,-5,10,10);
   const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=anisotropy;return tex;
 }
 

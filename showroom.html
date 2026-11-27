@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>五岛 · 3D 试景台</title><style>
+*{box-sizing:border-box}body{margin:0;background:#101b22;color:#fff1dc;font:16px system-ui}main{height:100dvh;display:grid;grid-template-rows:auto 1fr auto}header,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 16px;background:#17232b}select,button{background:#2d4149;color:#fff4dc;border:0;border-radius:6px;padding:0 12px;min-height:44px;font:inherit}#space{position:relative;min-height:0;background-position:center;background-size:cover}canvas{height:100%;width:100%;display:block;touch-action:none}small{color:#c2d0ce}
+</style><script type="importmap">{"imports":{"three":"/three.module.js"}}</script></head><body><main><header><b>五岛 · 3D 试景台</b><select id="isles" aria-label="选择岛屿"><option value="plain">平凡岛</option><option value="volcano">火山岛</option><option value="lie">谎言岛</option><option value="night">暗夜山</option><option value="swap">置换岛</option></select></header><div id="space"><canvas id="canvas"></canvas></div><footer><small id="status" role="status">展示手牌 · 点牌可选中，拖动可排序</small><button id="effect">预览本岛动效</button></footer></main><script type="module">
+import {createTable} from './table.js';
+const find=id=>document.getElementById(id);
+const hand=Array.from('我的猫半夜想看海',(g,id)=>({id,g}));
+const people=['青序','阿绯','澄夜','银律'].map((name,i)=>({name,role:['qingxu','afei','chengye','yinlv'][i]}));
+let state,table,order=hand.map(t=>t.id),selected=null;
+function sync(){table.sync(state,{order,selected,pending:null});}
+function load(){
+ const island=find('isles').value,night=island==='night';
+ state={code:'showroom',match:1,round:1,island,night,seat:0,active:0,phase:'compose',remaining:42,river:['岛','云'],hand,counts:night?[null,null,null,null]:[8,7,7,7],people:night?people.map(()=>({name:'匿名',role:''})):people,ashes:0};
+ find('space').style.backgroundImage='linear-gradient(#14223540,#142235b0),url(/scenes/'+island+'.jpg)';
+ table.setMood(island);sync();
+}
+try{
+ table=createTable(find('canvas'),{onDraw(){},onClaim(){},onSelect(id){selected=selected===id?null:id;sync();},onArrange(ids){order=ids;sync();},onDiscard(id){selected=id;sync();}});
+ load();find('isles').onchange=load;
+ find('effect').onclick=()=>{
+  const island=state.island;
+  if(island==='lie'||island==='swap'){state={...state,phase:island==='lie'?'doubt':'cover'};sync();}
+  state={...state,phase:island==='swap'?'take':island==='lie'?'discard':'compose',ashes:state.ashes+Number(island==='volcano'),burn:island==='volcano'?[1]:null,notice:String(performance.now()),river:[...state.river,'光']};sync();
+ };
+}catch(error){find('status').textContent='当前设备无法启动 WebGL。';find('effect').disabled=true;}
+</script></body></html>

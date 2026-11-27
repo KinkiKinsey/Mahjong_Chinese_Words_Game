@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Readable} from 'node:stream';
-import {currentGlyphs, dropWords, handle, useDeal, useLexiconFile} from './server.js';
+import {currentGlyphs, dropWords, handle, useDeal, useLexiconFile, usePhantoms, useWall, useBotPace} from './server.js';
+useBotPace(0);
 const lexiconDir=mkdtempSync(join(tmpdir(),'mj-'));
 writeFileSync(join(lexiconDir,'lexicon.json'),'[]');
 useLexiconFile(pathToFileURL(join(lexiconDir,'lexicon.json')));
@@ -84,14 +85,10 @@ test('one player can practice against bots',async()=>{
  assert.equal(s.people[s.seat].score,1);
  assert.match(s.sentence,/^.{8}$/);
  s=await req('ready',{ready:true});
- assert.equal(s.phase,'vote');
- assert.equal(s.people[s.active].bot,true);
- assert.equal(s.sentence.length,8);
- const winner=s.active;
- s=await req('vote',{yes:false});
- assert.equal(s.people[winner].score,0);
  assert.equal(s.phase,'take');
  assert.equal(s.seat,s.active);
+ assert.equal(s.river.length,3);
+ assert.match(s.beat,/打出/);
  assert.equal(s.counts.reduce((a,b)=>a+b,0)+s.remaining+s.river.length,currentGlyphs().length);
 });
 test('four different networks join one room and keep the same seat',async()=>{
@@ -420,11 +417,291 @@ test('chinese page and three.js are served',async()=>{
   assert.equal(three.status,200);
   assert.match(three.body,/REVISION = '170'/);
   assert.match(home.body,/table-audio\.js/);
-  assert.match(home.body,/随牌局切换/);
+  assert.match(home.body,/soundToggle/);
   const clip=await get('/audio/lantern.wav');
   assert.equal(clip.status,200);
   assert.equal(clip.type,'audio/wav');
+  const art=await get('/cast/artists.jpg');
+  assert.equal(art.status,200);
+  assert.equal(art.type,'image/jpeg');
+  assert.match(home.body,/玩法/);
   const sound=await get('/table-audio.js');
   assert.equal(sound.status,200);
   assert.match(sound.body,/showdown/);
+});
+function four(){
+  const cookies=[];let code,stage,match;
+  async function req(i,op,data={},ok=true){
+    const post=Boolean(op);
+    const request=Readable.from(post?[Buffer.from(JSON.stringify({op,code,stage,match,...data}))]:[]);
+    Object.assign(request,{url:post?'/api':'/api?code='+code,method:post?'POST':'GET',headers:{cookie:cookies[i]||'','content-type':'application/json'}});
+    let result,status;
+    await handle(request,{writeHead(n){status=n},end(text){result=JSON.parse(text)},setHeader(name,value){if(name==='set-cookie')cookies[i]=value.split(';')[0]}});
+    assert.equal(status,ok?200:400,JSON.stringify(result));
+    if(ok){code=result.code;stage=result.stage;match=result.match}
+    return result
+  }
+  return req
+}
+async function seat(req,data){
+  await req(0,'create',data);
+  for(let i=1;i<4;i++)await req(i,'join',{name:'友'+i});
+}
+test('friends pick roles, see one emote on every seat, and replay the same room',async()=>{
+  const req=four();
+  await seat(req,{name:'甲'});
+  await req(0,'role',{role:'afei'});
+  await req(1,'role',{role:'afei'});
+  await req(2,'role',{role:'chengye'});
+  await req(3,'role',{role:'yinlv'});
+  const cast=await req(2);
+  assert.equal(cast.people[0].role,'afei');
+  assert.equal(cast.people[1].role,'afei');
+  assert.equal(cast.people[0].name,'甲');
+  await req(0,'ready',{ready:true});
+  const locked=await req(0,'role',{role:'qingxu'},false);
+  assert.equal(locked.error,'先取消准备，再换人');
+  await req(0,'ready',{ready:false});
+  await req(0,'role',{role:'qingxu'});
+  const sent=await req(0,'emote',{to:1,face:'guzhang'});
+  const reply=await req(1,'emote',{to:0,face:'haha'});
+  const seen=await req(3);
+  assert.deepEqual(seen.events.map(item=>item.id),[sent.emote.id,reply.events.at(-1).id]);
+  assert.deepEqual(seen.events.map(item=>item.face),['guzhang','haha']);
+  assert.equal(seen.events.filter(item=>item.id===sent.emote.id).length,1);
+  for(let round=0;round<4;round++){
+    for(let i=0;i<4;i++)await req(i,'ready',{ready:true});
+    const drawn=await req(round%4,'draw');
+    assert.equal(drawn.hand.length,8);
+    const fresh=drawn.hand.at(-1);
+    await req(round%4,'discard',{tile:fresh.id});
+    const author=(round+1)%4;
+    const held=await req(author,'claim');
+    await req(author,'propose',{ids:held.hand.map(tile=>tile.id)});
+    await req((author+1)%4,'vote',{yes:true});
+    const won=await req((author+2)%4,'vote',{yes:true});
+    assert.equal(won.phase,round===3?'finished':'ended');
+  }
+  const again=await req(0,'ready',{ready:true});
+  for(let i=1;i<4;i++)await req(i,'ready',{ready:true});
+  const replay=await req(0);
+  assert.equal(replay.code,again.code);
+  assert.equal(replay.match,2);
+  assert.equal(replay.round,1);
+  assert.equal(replay.phase,'take');
+  assert.deepEqual(replay.people.map(person=>person.score),[0,0,0,0]);
+  assert.deepEqual(replay.people.map(person=>person.role),['qingxu','afei','chengye','yinlv']);
+});
+test('a night table hides seats and a volcano still spends four tiles',async()=>{
+  const night=four();
+  await seat(night,{name:'甲',mode:'isle',isle:'night'});
+  for(let i=0;i<4;i++)await night(i,'ready',{ready:true});
+  const hidden=await night(1);
+  assert.equal(hidden.night,true);
+  assert.equal(hidden.people[0].name,'匿名');
+  assert.equal(hidden.people[1].name,'友1');
+  assert.equal(hidden.active,-1);
+  assert.equal(hidden.people[0].score,null);
+  assert.equal(hidden.events.length,0);
+  const blocked=await night(1,'emote',{to:0,face:'guzhang'},false);
+  assert.equal(blocked.error,'暗夜岛不能发定向表情');
+  const mine=await night(0);
+  assert.equal(mine.active,0);
+  assert.equal(mine.people[0].name,'甲');
+  const volcano=four();
+  await seat(volcano,{name:'甲',mode:'isle',isle:'volcano'});
+  for(let i=0;i<4;i++)await volcano(i,'ready',{ready:true});
+  let last;
+  for(let i=0;i<4;i++){
+    const drawn=await volcano(i,'draw');
+    last=await volcano(i,'discard',{tile:drawn.hand.at(-1).id});
+  }
+  assert.equal(last.burn.length,4);
+  assert.equal(last.ashes,4);
+  assert.deepEqual(last.counts,[7,7,7,7]);
+  assert.equal(last.counts.reduce((sum,n)=>sum+n,0)+last.remaining+last.river.length+last.ashes,currentGlyphs().length);
+  const stall=four();
+  useWall(4);
+  await seat(stall,{name:'甲',mode:'isle',isle:'volcano'});
+  for(let i=0;i<4;i++)await stall(i,'ready',{ready:true});
+  for(let i=0;i<4;i++){
+    const drawn=await stall(i,'draw');
+    last=await stall(i,'discard',{tile:drawn.hand.at(-1).id});
+  }
+  assert.equal(last.phase,'ended');
+  assert.equal(last.result,'流局');
+  assert.equal(last.burn,null);
+});
+test('robots wear the cast, and each island changes the opening',async()=>{
+  const cookies=[];let code,stage;
+  async function req(op,data={},ok=true){
+    const post=Boolean(op);
+    const request=Readable.from(post?[Buffer.from(JSON.stringify({op,code,stage,...data}))]:[]);
+    Object.assign(request,{url:post?'/api':'/api?code='+code,method:post?'POST':'GET',headers:{cookie:cookies[0]||'','content-type':'application/json'}});
+    let result,status;
+    await handle(request,{writeHead(n){status=n},end(text){result=JSON.parse(text)},setHeader(name,value){if(name==='set-cookie')cookies[0]=value.split(';')[0]}});
+    assert.equal(status,ok?200:400,JSON.stringify(result));
+    if(ok){code=result.code;stage=result.stage}
+    return result
+  }
+  const classic=await req('solo',{name:'小明',role:'afei'});
+  assert.deepEqual(classic.people.map(person=>person.role),['afei','qingxu','chengye','yinlv']);
+  assert.deepEqual(classic.people.slice(1).map(person=>person.name),['青序','澄夜','银律']);
+  code=undefined;stage=undefined;cookies.length=0;
+  const volcano=await req('solo',{name:'小明',role:'afei',mode:'isle',isle:'volcano'});
+  assert.equal(volcano.island,'volcano');
+  assert.equal(volcano.heat,0);
+  assert.equal(volcano.phase,'take');
+  code=undefined;stage=undefined;cookies.length=0;
+  const lie=await req('solo',{name:'小明',role:'afei',mode:'isle',isle:'lie'});
+  assert.equal(lie.hand.some(tile=>tile.phantom),true);
+  code=undefined;stage=undefined;cookies.length=0;
+  const swap=await req('solo',{name:'小明',role:'afei',mode:'isle',isle:'swap'});
+  assert.equal(swap.phase,'gift');
+  assert.equal(swap.hand.length,7);
+  code=undefined;stage=undefined;cookies.length=0;
+  const night=await req('solo',{name:'小明',role:'afei',mode:'isle',isle:'night'});
+  assert.equal(night.night,true);
+  assert.equal(night.people[1].name,'匿名');
+  assert.equal(night.people[1].role,'');
+  assert.equal(night.people[0].name,'小明');
+});
+test('a lie can be caught and a swap keeps every hand the same size',async()=>{
+  const tiles=currentGlyphs();
+  const id=0;
+  const rest=tiles.map((_,index)=>index).filter(index=>index!==id);
+  const seat0=[id,...rest.splice(0,6)];
+  const seat1=rest.splice(0,7),seat2=rest.splice(0,7),seat3=rest.splice(0,7);
+  useDeal([...rest,...seat3,...seat2,...seat1,...seat0]);
+  usePhantoms([id]);
+  const req=four();
+  await seat(req,{name:'甲',mode:'isle',isle:'lie'});
+  for(let i=0;i<4;i++)await req(i,'ready',{ready:true});
+  const hand=await req(0);
+  const phantom=hand.hand.find(tile=>tile.id===id);
+  assert.equal(phantom.phantom,true);
+  assert.equal(phantom.real,tiles[id]);
+  const drawn=await req(0,'draw');
+  const bare=await req(0,'discard',{tile:id},false);
+  assert.equal(bare.error,'先给这张幻影牌写一个伪装字');
+  await req(0,'mask',{id,glyph:'龙'});
+  await req(0,'propose',{ids:drawn.hand.map(tile=>tile.id)});
+  await req(1,'vote',{yes:true});
+  const doubt=await req(2,'vote',{yes:true});
+  assert.equal(doubt.phase,'doubt');
+  await req(1,'vote',{yes:true});
+  await req(2,'vote',{yes:false});
+  const caught=await req(3,'vote',{yes:false});
+  assert.equal(caught.phase,'discard');
+  assert.equal(caught.people[0].score,-2);
+  assert.equal(caught.people[1].score,1);
+  assert.match(caught.notice,/识破/);
+  assert.equal(caught.verdict.mark,'cross');
+  assert.equal(caught.reveal[0].fake,'龙');
+  assert.equal(caught.reveal[0].real,tiles[id]);
+  const swap=four();
+  await seat(swap,{name:'甲',mode:'isle',isle:'swap'});
+  for(let i=0;i<4;i++)await swap(i,'ready',{ready:true});
+  const gift=await swap(0);
+  assert.equal(gift.phase,'gift');
+  assert.equal(gift.hand.length,7);
+  const picked=await swap(0,'pick',{n:0});
+  assert.ok(['trade','recast','blind'].includes(picked.ability));
+  let done=picked;
+  if(picked.ability==='trade')done=await swap(0,'swap',{to:1});
+  else if(picked.ability==='recast')done=await swap(0,'recast',{ids:picked.hand.slice(0,2).map(tile=>tile.id)});
+  else{
+    await swap(0,'blind',{id:picked.hand[0].id});
+    for(let i=1;i<4;i++){
+      const cover=await swap(i);
+      done=await swap(i,'cover',{id:cover.hand[0].id});
+    }
+  }
+  assert.equal(done.phase,'take');
+  assert.deepEqual(done.counts,[7,7,7,7]);
+  assert.equal(done.counts.reduce((sum,n)=>sum+n,0)+done.remaining+done.river.length+done.ashes,currentGlyphs().length);
+});
+test('illusion uses the committed Chinese face for every voter and freezes it during a vote',async()=>{
+  const ids=currentGlyphs().map((_,i)=>i);
+  useDeal(ids); usePhantoms([ids.at(-1)]);
+  const req=four();await seat(req,{name:'东',mode:'isle',isle:'lie'});
+  for(let i=0;i<4;i++)await req(i,'ready',{ready:true});
+  const drawn=await req(0,'draw'), tiles=drawn.hand.map(t=>t.id), id=tiles.find(t=>t===ids.at(-1));
+  await req(0,'propose',{ids:tiles},false);
+  await req(0,'mask',{id,glyph:'A'},false);
+  await req(0,'mask',{id,glyph:'鲸'});
+  await req(0,'propose',{ids:tiles});
+  await req(0,'mask',{id,glyph:'虎'},false);
+  for(let i=0;i<4;i++)assert.equal(Array.from((await req(i)).sentence)[tiles.indexOf(id)],'鲸');
+});
+test('a waiting room keeps the role until someone leaves for the menu',async()=>{
+  const req=four();
+  await req(0,'create',{name:'甲',wait:true,mode:'isle',isle:'plain'});
+  for(let i=1;i<4;i++)await req(i,'join',{name:'友'+i});
+  const guestMode=await req(1,'mode',{mode:'tour'},false);
+  assert.equal(guestMode.error,'只有房主可以换模式');
+  const guestStart=await req(1,'start',{},false);
+  assert.equal(guestStart.error,'只有房主可以开始');
+  for(let i=0;i<4;i++)await req(i,'role',{role:'afei'});
+  for(let i=0;i<3;i++)await req(i,'ready',{ready:true});
+  const holding=await req(3,'ready',{ready:true});
+  assert.equal(holding.phase,'lobby');
+  await req(0,'ready',{ready:false});
+  const locked=await req(0,'role',{role:'qingxu'},false);
+  assert.equal(locked.error,'这一趟已经选定角色');
+  const shifted=await req(0,'mode',{mode:'isle',isle:'volcano'});
+  assert.equal(shifted.mode,'isle');
+  assert.equal(shifted.isle,'volcano');
+  assert.equal(shifted.people[1].ready,false);
+  assert.equal(shifted.people[1].role,'afei');
+  assert.equal(shifted.people[0].role,'afei');
+  for(let i=1;i<4;i++)await req(i,'ready',{ready:true});
+  await req(0,'ready',{ready:true});
+  const still=await req(0);
+  assert.equal(still.phase,'lobby');
+  const dealt=await req(0,'start');
+  assert.equal(dealt.phase,'take');
+  assert.equal(dealt.hand.length,7);
+  assert.equal(dealt.people[0].role,'afei');
+  assert.equal(dealt.people[0].locked,true);
+  const twice=await req(0,'start',{},false);
+  assert.equal(twice.error,'已经开局');
+  const mid=await req(0,'role',{role:'yinlv'},false);
+  assert.equal(mid.error,'开局后不能换人');
+  const back=await req(0);
+  assert.equal(back.people[0].role,'afei');
+});
+test('leaving the menu unlocks the next role, and a bot room waits for start',async()=>{
+  const req=four();
+  await req(0,'create',{name:'甲',wait:true});
+  await req(0,'role',{role:'afei'});
+  await req(0,'leave');
+  const again=await req(0,'join',{name:'甲'});
+  assert.equal(again.people[again.seat].role,'');
+  const next=await req(0,'role',{role:'yinlv'});
+  assert.equal(next.people[next.seat].role,'yinlv');
+  const cookies=[];let code,stage;
+  async function solo(op,data={},ok=true){
+    const post=Boolean(op);
+    const request=Readable.from(post?[Buffer.from(JSON.stringify({op,code,stage,...data}))]:[]);
+    Object.assign(request,{url:post?'/api':'/api?code='+code,method:post?'POST':'GET',headers:{cookie:cookies[0]||'','content-type':'application/json'}});
+    let result,status;
+    await handle(request,{writeHead(n){status=n},end(text){result=JSON.parse(text)},setHeader(name,value){if(name==='set-cookie')cookies[0]=value.split(';')[0]}});
+    assert.equal(status,ok?200:400,JSON.stringify(result));
+    if(ok){code=result.code;stage=result.stage}
+    return result
+  }
+  const lobby=await solo('solo',{name:'小明',wait:true,mode:'isle',isle:'plain'});
+  assert.equal(lobby.phase,'lobby');
+  assert.equal(lobby.people.filter(p=>p.bot).length,3);
+  assert.equal(lobby.people.filter(p=>p.bot&&p.role&&p.ready).length,3);
+  await solo('start',{},false);
+  await solo('role',{role:'chengye'});
+  await solo('ready',{ready:true});
+  const play=await solo('start');
+  assert.equal(play.phase,'take');
+  assert.equal(play.people[0].role,'chengye');
+  assert.equal(play.people[0].locked,true);
+  const replay=await solo('start',{},false);
+  assert.equal(replay.error,'已经开局');
 });
