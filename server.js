@@ -410,10 +410,10 @@ function view(r,i){
  return present(r,i,base)
 }
 const musicFiles={
- '/audio/login.wav':'audio/login.wav','/audio/lobby.wav':'audio/lobby.wav','/audio/plain.wav':'audio/plain.wav',
- '/audio/volcano.wav':'audio/volcano.wav','/audio/lie.wav':'audio/lie.wav','/audio/night.wav':'audio/night.wav','/audio/swap.wav':'audio/swap.wav'
+ '/audio/login.m4a':'audio/login.m4a','/audio/lobby.m4a':'audio/lobby.m4a','/audio/plain.m4a':'audio/plain.m4a',
+ '/audio/volcano.m4a':'audio/volcano.m4a','/audio/lie.m4a':'audio/lie.m4a','/audio/night.m4a':'audio/night.m4a','/audio/swap.m4a':'audio/swap.m4a'
 };
-function streamFile(req,res,name){
+function streamFile(req,res,name,type='audio/mp4'){
  const file=new URL(name,import.meta.url);
  const size=statSync(file).size;
  const range=req.headers.range;
@@ -421,11 +421,11 @@ function streamFile(req,res,name){
   const match=/bytes=(\d+)-(\d*)/.exec(range);
   const start=match?Number(match[1]):0;
   const end=match&&match[2]?Number(match[2]):size-1;
-  res.writeHead(206,{'content-type':'audio/wav','accept-ranges':'bytes','content-range':`bytes ${start}-${end}/${size}`,'content-length':end-start+1,'cache-control':'public, max-age=86400'});
+  res.writeHead(206,{'content-type':type,'accept-ranges':'bytes','content-range':`bytes ${start}-${end}/${size}`,'content-length':end-start+1,'cache-control':'public, max-age=86400'});
   createReadStream(file,{start,end}).pipe(res);
   return
  }
- res.writeHead(200,{'content-type':'audio/wav','accept-ranges':'bytes','content-length':size,'cache-control':'public, max-age=86400'});
+ res.writeHead(200,{'content-type':type,'accept-ranges':'bytes','content-length':size,'cache-control':'public, max-age=86400'});
  createReadStream(file).pipe(res)
 }
 export async function handle(req,res){
@@ -434,7 +434,7 @@ export async function handle(req,res){
   const url=new URL(req.url,'http://localhost');const path=url.pathname;
   if(req.method==='GET'&&path==='/health')return send(200,{ok:true});
   if((req.method==='GET'||req.method==='HEAD')&&musicFiles[path]){
-    if(req.method==='HEAD'){const size=statSync(new URL(musicFiles[path],import.meta.url)).size;res.writeHead(200,{'content-type':'audio/wav','accept-ranges':'bytes','content-length':size});return res.end()}
+    if(req.method==='HEAD'){const size=statSync(new URL(musicFiles[path],import.meta.url)).size;res.writeHead(200,{'content-type':'audio/mp4','accept-ranges':'bytes','content-length':size});return res.end()}
     return streamFile(req,res,musicFiles[path])
   }
   if(path==='/favicon.ico'){res.writeHead(204);return res.end()}

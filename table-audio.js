@@ -15,7 +15,7 @@
  document.body.appendChild(musicEl);
  if (navigator.audioSession) navigator.audioSession.type = 'playback';
  if (!muted) {
-  musicEl.src = '/audio/login.wav';
+  musicEl.src = '/audio/login.m4a';
   musicEl.dataset.key = 'login';
  }
  const cache = new Map();
@@ -61,8 +61,9 @@
    musicEl.pause();
    return;
   }
+  const file = '/audio/' + key + (key === 'showdown' ? '.wav' : '.m4a');
   if (musicEl.dataset.key !== key) {
-   musicEl.src = '/audio/' + key + '.wav';
+   musicEl.src = file;
    musicEl.dataset.key = key;
   }
   const started = musicEl.play();
