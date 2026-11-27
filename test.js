@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Readable} from 'node:stream';
-import {currentGlyphs, dropWords, handle, useLexiconFile} from './server.js';
+import {currentGlyphs, dropWords, handle, useDeal, useLexiconFile} from './server.js';
 const lexiconDir=mkdtempSync(join(tmpdir(),'mj-'));
 writeFileSync(join(lexiconDir,'lexicon.json'),'[]');
 useLexiconFile(pathToFileURL(join(lexiconDir,'lexicon.json')));
@@ -316,6 +316,79 @@ test('a deleted word stays this round and leaves unless someone takes it',async(
  const saved=JSON.parse(readFileSync(join(lexiconDir,'lexicon.json'),'utf8'));
  assert.equal(saved.gone.includes(h),true);
 });
+function rigMeld(copies){
+ const tiles=currentGlyphs();
+ const groups=new Map();
+ tiles.forEach((glyph,id)=>{const list=groups.get(glyph)||[];list.push(id);groups.set(glyph,list)});
+ const found=[...groups.entries()].find(([,ids])=>ids.length>=copies+1);
+ assert.ok(found);
+ const [glyph,ids]=found;
+ const used=new Set(ids.slice(0,copies+1));
+ const rest=tiles.map((_,id)=>id).filter(id=>!used.has(id));
+ const seat0=[ids[0],...rest.splice(0,6)];
+ const seat1=[...ids.slice(1,copies+1),...rest.splice(0,7-copies)];
+ const seat2=rest.splice(0,7);
+ const seat3=rest.splice(0,7);
+ useDeal([...rest,...seat3,...seat2,...seat1,...seat0]);
+ return glyph;
+}
+test('only the next player can peng or gang the previous discard',async()=>{
+ const cookies=[];let code,stage;
+ async function req(i,op,data={},ok=true){
+   const post=Boolean(op);
+   const request=Readable.from(post?[Buffer.from(JSON.stringify({op,code,stage,...data}))]:[]);
+   Object.assign(request,{url:post?'/api':'/api?code='+code,method:post?'POST':'GET',headers:{cookie:cookies[i]||'','content-type':'application/json'}});
+   let result,status;
+   await handle(request,{writeHead(n){status=n},end(text){result=JSON.parse(text)},setHeader(name,value){if(name==='set-cookie')cookies[i]=value.split(';')[0]}});
+   assert.equal(status,ok?200:400,JSON.stringify(result));
+   if(ok){code=result.code;stage=result.stage}
+   return result
+ }
+ async function open(glyph){
+   code=undefined;stage=undefined;cookies.length=0;
+   await req(0,'create',{name:'甲'});
+   for(let i=1;i<4;i++)await req(i,'join',{name:'友'+i});
+   for(let i=0;i<4;i++)await req(i,'ready',{ready:true});
+   const mine=await req(0,'draw');
+   const tile=mine.hand.find(item=>item.g===glyph&&item.id!==mine.blocked);
+   assert.ok(tile);
+   const thrown=await req(0,'discard',{tile:tile.id});
+   assert.equal(thrown.active,1);
+   assert.equal(thrown.river.at(-1),glyph);
+   return tile
+ }
+ const peng=rigMeld(2);
+ await open(peng);
+ const outsider=await req(2,'peng',{},false);
+ assert.equal(outsider.error,'请等待自己的回合');
+ const asked=await req(1,'peng');
+ assert.equal(asked.phase,'vote');
+ assert.equal(asked.meld,'peng');
+ assert.equal(asked.sentence,peng.repeat(3));
+ assert.equal(asked.hand.filter(item=>item.g===peng).length,2);
+ await req(2,'vote',{yes:false});
+ const closed=await req(3,'vote',{yes:false});
+ assert.equal(closed.phase,'take');
+ assert.equal(closed.active,1);
+ assert.equal(closed.river.at(-1),peng);
+ const twice=await req(1,'peng',{},false);
+ assert.equal(twice.error,'这张已经问过，请摸一张或拿来组句');
+ const gang=rigMeld(3);
+ const taken=await open(gang);
+ const offered=await req(1,'gang');
+ assert.equal(offered.meld,'gang');
+ assert.equal(offered.sentence,gang.repeat(4));
+ await req(2,'vote',{yes:true});
+ const yes=await req(3,'vote',{yes:true});
+ assert.equal(yes.phase,'ended');
+ assert.equal(yes.people[1].score,1);
+ assert.match(yes.result,/杠/);
+ assert.equal(yes.sentence,gang.repeat(4));
+ const holder=await req(1);
+ assert.equal(holder.hand.filter(item=>item.g===gang).length,4);
+ assert.equal(holder.hand.length,offered.hand.length+1);
+ assert.equal(holder.river.includes(taken.g),false);
+});
 test('chinese page and three.js are served',async()=>{
   async function get(url){
     const request=Readable.from([]);
@@ -346,4 +419,12 @@ test('chinese page and three.js are served',async()=>{
   const three=await get('/three.module.js');
   assert.equal(three.status,200);
   assert.match(three.body,/REVISION = '170'/);
+  assert.match(home.body,/table-audio\.js/);
+  assert.match(home.body,/随牌局切换/);
+  const clip=await get('/audio/lantern.wav');
+  assert.equal(clip.status,200);
+  assert.equal(clip.type,'audio/wav');
+  const sound=await get('/table-audio.js');
+  assert.equal(sound.status,200);
+  assert.match(sound.body,/showdown/);
 });

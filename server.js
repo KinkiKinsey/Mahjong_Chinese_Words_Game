@@ -7,12 +7,15 @@ const fileTypes={
  'index.html':'text/html; charset=utf-8',
  'ui.js':'text/javascript; charset=utf-8',
  'table.js':'text/javascript; charset=utf-8',
+ 'table-audio.js':'text/javascript; charset=utf-8',
  'skin.js':'text/javascript; charset=utf-8',
  'style.css':'text/css; charset=utf-8',
  'three.module.js':'text/javascript; charset=utf-8'
 };
+for(const clip of ['claim','deal','discard','draw','join','lantern','propose','ready','reject','showdown','sort','teahouse','win'])fileTypes['audio/'+clip+'.wav']='audio/wav';
 const pages=Object.fromEntries(Object.keys(fileTypes).map(name=>[name,readFileSync(new URL(name,import.meta.url))]));
-const routes={'/':'index.html','/index.html':'index.html','/ui.js':'ui.js','/table.js':'table.js','/skin.js':'skin.js','/style.css':'style.css','/three.module.js':'three.module.js'};
+const routes={'/':'index.html','/index.html':'index.html','/ui.js':'ui.js','/table.js':'table.js','/table-audio.js':'table-audio.js','/skin.js':'skin.js','/style.css':'style.css','/three.module.js':'three.module.js'};
+for(const name of Object.keys(fileTypes))if(name.endsWith('.wav'))routes['/'+name]=name;
 const rooms=new Map();
 const base=[...'我的猫今天不上班你的狗明天要上班他的鱼今天想回家她的鸟明天要搬家我的猫半夜去买菜你的狗每天都做饭他的鱼半夜想唱歌她的鸟今天去看海'];
 const extra=JSON.parse(readFileSync(new URL('./glyphs-extra.json',import.meta.url),'utf8'));
@@ -35,6 +38,8 @@ function loadLexicon(){
 }
 loadLexicon();
 export function useLexiconFile(file){lexiconFile=file;loadLexicon()}
+let nextDeck=null;
+export function useDeal(ids){nextDeck=ids.slice()}
 function tally(skip){
   const seen=new Map();
   const list=[];
@@ -93,23 +98,51 @@ export function addWords(text){
 }
 function need(ok,msg='操作已过期，请重试'){if(!ok)throw Error(msg)}
 function phase(r,value,seconds=0,bonus=0){r.phase=value;r.stage++;r.limit=seconds;r.bonus=bonus;r.until=seconds?Date.now()+seconds*1000:0}
-function rejectProposal(r){phase(r,'discard',40,30)}
+function rejectProposal(r){
+  if(r.proposal?.meld){r.skipMeld=r.proposal.tile;r.proposal=null;phase(r,'take',15);return}
+  phase(r,'discard',40,30)
+}
+function acceptProposal(r){
+  if(r.proposal?.meld){
+    const id=r.river.at(-1);
+    if(id!==r.proposal.tile){r.proposal=null;phase(r,'take',15);return}
+    r.river.pop();r.hands[r.active].push(id);r.claim=true;r.got=id;keepWords([r.tiles[id]])
+  }
+  end(r,r.active)
+}
 function start(r){
-  const tiles=currentGlyphs();r.tiles=tiles;const deck=tiles.map((_,i)=>i);
-  for(let i=deck.length-1;i>0;i--){const j=randomInt(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}
-  Object.assign(r,{round:r.round+1,active:r.round%4,deck,claim:false,river:[],count:0,proposal:null,result:'',hands:r.people.map(()=>deck.splice(-7))});
+  const tiles=currentGlyphs();r.tiles=tiles;
+  const rigged=nextDeck&&nextDeck.length===tiles.length?nextDeck:null;
+  nextDeck=null;
+  const deck=rigged||tiles.map((_,i)=>i);
+  if(!rigged)for(let i=deck.length-1;i>0;i--){const j=randomInt(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}
+  Object.assign(r,{round:r.round+1,active:r.round%4,deck,claim:false,river:[],count:0,proposal:null,result:'',skipMeld:null,hands:r.people.map(()=>deck.splice(-7))});
   r.people.forEach(p=>p.ready=false);phase(r,'take',15)
 }
 function end(r,winner){
   if(winner===null)r.result='流局';
-  else {r.people[winner].score++;r.result=r.people[winner].name+' 胡牌 · '+r.proposal.sentence}
+  else {
+    r.people[winner].score++;
+    const tag=r.proposal?.meld==='gang'?'杠':r.proposal?.meld==='peng'?'碰':'胡牌';
+    r.result=r.people[winner].name+' '+tag+' · '+r.proposal.sentence
+  }
   phase(r,r.round===4?'finished':'ended');
 }
 function take(r,claim){
   need(!claim||r.river.length,'没有可拿的弃字');
   if(!claim&&!r.deck.length)return end(r,null);
   if(claim)keepWords([r.tiles[r.river.at(-1)]]);
-  r.got=claim?r.river.pop():r.deck.pop();r.claim=claim;r.hands[r.active].push(r.got);phase(r,'compose',45)
+  r.skipMeld=null;r.got=claim?r.river.pop():r.deck.pop();r.claim=claim;r.hands[r.active].push(r.got);phase(r,'compose',45)
+}
+function callMeld(r,kind){
+  need(r.river.length,'没有可碰的字');
+  const id=r.river.at(-1),g=r.tiles[id];
+  need(r.skipMeld!==id,'这张已经问过，请摸一张或拿来组句');
+  const owned=r.hands[r.active].filter(x=>r.tiles[x]===g);
+  const needCount=kind==='gang'?3:2;
+  need(owned.length===needCount,kind==='gang'?'手里要有三张一样的，才能杠上家':'手里要有两张一样的，才能碰上家');
+  r.proposal={sentence:g.repeat(needCount+1),note:(kind==='gang'?'杠':'碰')+'：上家打出的「'+g+'」',votes:{},meld:kind,tile:id};
+  phase(r,'vote',20)
 }
 function discard(r,id){
   const hand=r.hands[r.active];need(hand.includes(id)&&!(r.claim&&id===r.got),'请选择其他可打出的牌');
@@ -138,7 +171,7 @@ function botDiscard(r){
 }
 function closeVote(r){
   const votes=Object.values(r.proposal.votes);
-  if(votes.filter(Boolean).length>=2)end(r,r.active);
+  if(votes.filter(Boolean).length>=2)acceptProposal(r);
   else if(votes.filter(v=>!v).length>=2)rejectProposal(r)
 }
 function stepBots(r){
@@ -219,12 +252,12 @@ function move(r,i,b){
   if(r.phase==='vote'&&b.op==='vote'){
     const p=r.proposal;need(i!==r.active&&!(i in p.votes)&&typeof b.yes==='boolean');
     p.votes[i]=b.yes;const votes=Object.values(p.votes);
-    if(votes.filter(Boolean).length>=2)end(r,r.active);
+    if(votes.filter(Boolean).length>=2)acceptProposal(r);
     else if(votes.filter(v=>!v).length>=2)rejectProposal(r);
     return
   }
   need(i===r.active,'请等待自己的回合');
-  if(r.phase==='take'&&['draw','claim'].includes(b.op))return take(r,b.op==='claim');
+  if(r.phase==='take'&&['draw','claim','peng','gang'].includes(b.op))return b.op==='peng'||b.op==='gang'?callMeld(r,b.op):take(r,b.op==='claim');
   if(['compose','discard'].includes(r.phase)&&b.op==='discard'){
     if(b.drop){
       const hand=r.hands[r.active];
@@ -250,7 +283,8 @@ function view(r,i){
  people:r.people.map(({name,ready,score,bot})=>({name,ready,score,bot:!!bot})),hand:(r.hands?.[i]||[]).map(id=>({id,g:glyph(id)})),
  counts:(r.hands||[]).map(h=>h.length),
  river:r.river?.map(glyph)||[],remaining:r.deck?.length??0,blocked:i===r.active&&r.claim?r.got:null,
- sentence:p?.sentence,note:p?.note,voted:p?i in p.votes:false,result:r.result,
+ sentence:p?.sentence,note:p?.note,meld:p?.meld||'',voted:p?i in p.votes:false,result:r.result,
+ meldOff:r.phase==='take'&&r.skipMeld!=null&&r.skipMeld===r.river.at(-1),
  emote:r.emote&&Date.now()-r.emote.at<8000?r.emote:null,
  tally:p&&r.phase!=='vote'?Object.values(p.votes).filter(Boolean).length+' 票认可 / '+Object.values(p.votes).length+' 票已投':''
  }
@@ -263,7 +297,7 @@ export async function handle(req,res){
   if(path==='/favicon.ico'){res.writeHead(204);return res.end()}
   if(req.method==='GET'&&routes[path]){
     const name=routes[path];
-    res.writeHead(200,{'content-type':fileTypes[name],'cache-control':name==='three.module.js'?'public, max-age=86400':'no-store'});
+    res.writeHead(200,{'content-type':fileTypes[name],'cache-control':name==='three.module.js'||name.endsWith('.wav')?'public, max-age=86400':'no-store'});
     return res.end(pages[name])
   }
   if(path!='/api')return send(404,{error:'未找到'});

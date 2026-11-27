@@ -10,10 +10,23 @@
 <body>
 <div id="app">
   <header>
-    <div id="top"><h1>文字麻将</h1><span id="room"></span></div>
+    <div id="top"><h1>文字麻将</h1><span id="room"></span>
+      <details id="soundPrefs">
+        <summary>声音</summary>
+        <label>背景音乐 <select id="musicPick">
+          <option value="auto">随牌局切换</option>
+          <option value="lantern">灯下等牌</option>
+          <option value="teahouse">茶馆甩牌</option>
+          <option value="showdown">八字要胡</option>
+          <option value="off">关闭音乐</option>
+        </select></label>
+        <label><input id="tileSounds" type="checkbox" checked> 操作音效</label>
+      </details>
+    </div>
     <p id="clock"></p>
-    <p id="msg" role="status"></p>
+    <p id="status"></p>
   </header>
+  <p id="msg" role="status"></p>
   <div id="main">
     <section id="entry">
       <h2>约朋友，开一桌。</h2>
@@ -51,7 +64,6 @@
     </details>
   </aside>
   <footer id="dock" hidden>
-    <p id="status"></p>
     <p id="hint"></p>
     <p id="farewell" hidden></p>
     <p id="sentence"></p>
@@ -67,6 +79,7 @@
 <script type="importmap">
 {"imports":{"three":"/three.module.js"}}
 </script>
+<script src="/table-audio.js"></script>
 <script type="module" src="/ui.js"></script>
 </body>
 </html>

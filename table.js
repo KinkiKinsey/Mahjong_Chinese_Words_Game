@@ -219,8 +219,6 @@ export function createTable(canvas, hooks) {
     claimMesh: null,
     canDraw: false,
     canClaim: false,
-    lastClack: 0,
-    audio: null,
     dirty: true,
     moving: true,
     phone
@@ -228,50 +226,6 @@ export function createTable(canvas, hooks) {
 
   function myTurn() {
     return api.state && api.state.seat === api.state.active;
-  }
-  function arranging() {
-    return myTurn() && api.state.phase === 'compose';
-  }
-
-  function unlock() {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!api.audio) api.audio = new Ctx();
-    if (api.audio.state === 'suspended') api.audio.resume();
-  }
-
-  function clack(soft) {
-    const ctx = api.audio;
-    if (!ctx || ctx.state !== 'running') return;
-    const now = performance.now();
-    if (now - api.lastClack < 80) return;
-    api.lastClack = now;
-    const dur = soft ? 0.07 : 0.11;
-    const rate = ctx.sampleRate;
-    const length = Math.floor(rate * dur);
-    const buffer = ctx.createBuffer(1, length, rate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (soft ? 420 : 280));
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = soft ? 780 : 1350;
-    filter.Q.value = 0.8;
-    const gain = ctx.createGain();
-    gain.gain.value = soft ? 0.05 : 0.11;
-    noise.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
-    noise.start();
-    const tone = ctx.createOscillator();
-    const toneGain = ctx.createGain();
-    tone.type = 'triangle';
-    tone.frequency.setValueAtTime(soft ? 150 : 210, ctx.currentTime);
-    tone.frequency.exponentialRampToValueAtTime(55, ctx.currentTime + dur);
-    toneGain.gain.setValueAtTime(soft ? 0.03 : 0.055, ctx.currentTime);
-    toneGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    tone.connect(toneGain); toneGain.connect(ctx.destination);
-    tone.start();
-    tone.stop(ctx.currentTime + dur);
   }
 
   function clearLabels() {
@@ -380,9 +334,10 @@ export function createTable(canvas, hooks) {
       const tile = state.hand.find(item => item.id === id);
       if (!tile || !mineSlots[i]) return;
       const pos = mineSlots[i].clone();
-      const leaving = new Set([...(state.gone || []), ...(local.dropPick || [])]);
+      const leaving = (state.gone || []).includes(tile.g);
       if (id === local.pending) pos.set(0, 0.66, 1.05);
-      else if (id === local.selected || leaving.has(tile.g)) pos.y += leaving.has(tile.g) ? 0.2 : 0.16;
+      else if (leaving) pos.y += 0.2;
+      else if (id === local.selected) pos.y += 0.16;
       records.push({key: 'mine:' + id, glyph: tile.g, pos, quat: mineQuat, scale: 1.08, action: 'tile', id});
     });
 
@@ -467,8 +422,6 @@ export function createTable(canvas, hooks) {
     api.dirty = true;
     api.moving = true;
 
-    if (opening) clack(true);
-    if (!quiet && showSentence && !(prev && prev.sentence)) clack(false);
     api.prev = {
       handCount: state.hand.length,
       riverCount: state.river.length,
@@ -491,6 +444,10 @@ export function createTable(canvas, hooks) {
       camera.fov = Math.min(74, 2 * Math.atan(Math.tan(half) / Math.max(0.45, camera.aspect)) * 180 / Math.PI);
       camera.position.set(0, 3.65, 6.7);
       camera.lookAt(0, 0.5, 2.2);
+    } else if (window.innerHeight < 520) {
+      camera.fov = 46;
+      camera.position.set(0, 3.35, 6.15);
+      camera.lookAt(0, 0.46, 1.7);
     } else if (camera.aspect < 1.25) {
       camera.fov = 44;
       camera.position.set(0, 4.7, 6.55);
@@ -539,7 +496,6 @@ export function createTable(canvas, hooks) {
       mesh.userData.lock = true;
       mesh.position.set(point.x, point.z < 2.1 ? 0.72 : 0.78, Math.max(-0.2, Math.min(point.z, 3.15)));
     }
-    if (!arranging()) return;
     api.previewOrder = insertion(point);
     const slots = rackSlots(0, api.previewOrder.length);
     api.previewOrder.forEach((id, i) => {
@@ -558,13 +514,12 @@ export function createTable(canvas, hooks) {
   function onDown(event) {
     if (event.button !== 0 || api.dragging) return;
     event.preventDefault();
-    unlock();
     api.downX = event.clientX;
     api.downY = event.clientY;
     api.dragPoint = null;
     api.previewOrder = null;
     const hit = rayHit(event);
-    if (hit?.userData.action === 'tile' && !api.local?.dropMode && myTurn() && ['compose', 'discard'].includes(api.state?.phase)) {
+    if (hit?.userData.action === 'tile') {
       api.dragging = true;
       api.pointerId = event.pointerId;
       api.dragId = hit.userData.tileId;
@@ -581,7 +536,8 @@ export function createTable(canvas, hooks) {
     const point = planeHit(event);
     if (!point) return;
     api.dragPoint = point;
-    const near = point.z < 2.05 && Math.hypot(point.x, point.z) < 2.5;
+    const canPlay = myTurn() && ['compose', 'discard'].includes(api.state?.phase);
+    const near = canPlay && point.z < 2.05 && Math.hypot(point.x, point.z) < 2.5;
     ring.material.opacity = near ? 0.72 : 0.2;
     ring.material.color.set(near ? 0xffe0a3 : 0xf0b96b);
     preview(point);
@@ -600,10 +556,11 @@ export function createTable(canvas, hooks) {
       api.previewOrder = null;
       unlockMeshes();
       ring.material.opacity = 0.2;
-      const near = point && point.z < 2.05 && Math.hypot(point.x, point.z) < 2.5;
+      const canPlay = myTurn() && ['compose', 'discard'].includes(api.state?.phase);
+      const near = canPlay && point && point.z < 2.05 && Math.hypot(point.x, point.z) < 2.5;
       if (moved < 14) hooks.onSelect(id);
       else if (near) hooks.onDiscard(id);
-      else if (order && arranging()) hooks.onArrange(order);
+      else if (order) hooks.onArrange(order);
       else hooks.onSelect(id);
       return;
     }
@@ -634,7 +591,6 @@ export function createTable(canvas, hooks) {
     lastFrame = now;
     if (api.moving || api.dragging) {
       const glide = 1 - Math.exp(-14 * dt);
-      let landed = false;
       let still = false;
       for (const mesh of meshes.values()) {
         if (mesh.userData.lock) {
@@ -647,11 +603,9 @@ export function createTable(canvas, hooks) {
           if (mesh.userData.flying && mesh.position.distanceToSquared(mesh.userData.target) < 0.0025) {
             mesh.userData.flying = false;
             mesh.position.copy(mesh.userData.target);
-            if (!mesh.userData.silent) landed = true;
           }
         }
       }
-      if (landed) clack(false);
       api.moving = still;
     }
     if (!api.moving && !api.dragging && !api.canDraw && !api.canClaim && !api.dirty) return;
@@ -683,8 +637,7 @@ export function createTable(canvas, hooks) {
       if (api.dragging) return;
       apply(state, local, false);
     },
-    resize,
-    unlock
+    resize
   };
 }
 
