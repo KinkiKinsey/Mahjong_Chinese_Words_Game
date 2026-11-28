@@ -859,7 +859,8 @@ export function createTable(canvas, hooks) {
       }
       api.labelKey = labelKey;
     }
-    if (state.phase === 'aim' && state.ability === 'trade' && state.seat === state.active) {
+    const trading = state.phase === 'aim' && state.ability === 'trade' && state.seat === state.active;
+    if (trading || !['lobby', 'ended', 'finished'].includes(state.phase)) {
       for (const sprite of labels) if (sprite.userData.action === 'seat') pickables.push(sprite);
     }
     if (revealing) api.flipped = true;
@@ -882,6 +883,7 @@ export function createTable(canvas, hooks) {
     else api.stampKey = '';
     setMood(state.island || 'plain');
     if (api.zoomId != null && !keep.has('mine:' + api.zoomId)) api.zoomId = null;
+    syncMarks(state, local?.marks);
     frameCamera();
     api.dirty = true;
     api.moving = true;
@@ -1264,6 +1266,61 @@ export function createTable(canvas, hooks) {
     return true;
   }
   const glasses = new Map();
+  const markSprites = new Map();
+  function emojiSprite(glyph) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const pen = canvas.getContext('2d');
+    pen.font = '160px "Apple Color Emoji","Segoe UI Emoji",sans-serif';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillText(glyph, 128, 140);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false, toneMapped: false}));
+    return sprite;
+  }
+  function syncMarks(state, marks) {
+    const list = marks || [];
+    const keep = new Set(list.map(item => item.seat));
+    for (const [seat, sprite] of markSprites) {
+      if (keep.has(seat)) continue;
+      scene.remove(sprite);
+      sprite.material.map?.dispose();
+      sprite.material.dispose();
+      markSprites.delete(seat);
+    }
+    for (const item of list) {
+      let sprite = markSprites.get(item.seat);
+      if (!sprite || sprite.userData.glyph !== item.glyph) {
+        if (sprite) {
+          scene.remove(sprite);
+          sprite.material.map?.dispose();
+          sprite.material.dispose();
+        }
+        sprite = emojiSprite(item.glyph);
+        sprite.userData.glyph = item.glyph;
+        scene.add(sprite);
+        markSprites.set(item.seat, sprite);
+      }
+      const rel = visualRel(state, item.seat);
+      if (rel === 0) {
+        const phone = viewKind() === 'phone';
+        sprite.position.set(phone ? -1.72 : -2.35, phone ? 1.15 : 1.05, phone ? 2.95 : 3.25);
+      } else {
+        const place = SEATS[rel];
+        const spot = namePlace(rel);
+        sprite.position.set(
+          place.x + place.out.x * spot.outward,
+          spot.yAvatar + spot.avatar[1] * 0.78,
+          place.z + place.out.z * spot.outward
+        );
+      }
+      const size = rel === 0 ? 0.52 : 0.36;
+      sprite.scale.set(size, size, 1);
+    }
+  }
   function hourTone() {
     const tones = {
       plain: ['#f4e7c4', '#c8922a'],
@@ -1274,7 +1331,7 @@ export function createTable(canvas, hooks) {
     };
     return tones[api.state?.island] || tones.plain;
   }
-  function drawHourglass(canvas, ratio, hot) {
+  function drawHourglass(canvas, ratio, hot, seconds) {
     const ctx = canvas.getContext('2d');
     const [rim, sand] = hourTone();
     ctx.clearRect(0, 0, 128, 168);
@@ -1308,6 +1365,16 @@ export function createTable(canvas, hooks) {
       ctx.arc(64, 90 + drip, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
+    const label = String(Math.max(0, seconds));
+    ctx.font = 'bold 36px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(16,12,10,0.78)';
+    ctx.beginPath();
+    ctx.roundRect(38, 96, 52, 34, 8);
+    ctx.fill();
+    ctx.fillStyle = '#fff6df';
+    ctx.fillText(label, 64, 113);
   }
   function glassPoint(rel) {
     if (rel === 0) {
@@ -1325,16 +1392,19 @@ export function createTable(canvas, hooks) {
   }
   function syncGlasses(now) {
     const state = api.state;
-    const waiting = state?.waiting || [];
+    const playing = state && !['lobby', 'ended', 'finished'].includes(state.phase);
     const left = state?.until ? Math.max(0, state.until - Date.now()) : 0;
+    const seats = playing && left > 0 ? (state.waiting || []) : [];
     const ratio = state?.until && state.limit ? Math.min(1, left / (state.limit * 1000)) : 0;
-    const live = state && !['lobby', 'ended', 'finished'].includes(state.phase) && left > 0 && waiting.length;
-    const keep = new Set(live ? waiting : []);
+    const seconds = Math.max(0, Math.ceil(left / 1000));
+    const keep = new Set(seats);
     for (const [seat, item] of glasses) item.sprite.visible = keep.has(seat);
-    if (!live) return false;
+    if (!seats.length) return false;
+    let moving = false;
     const hot = ratio < 0.25;
-    const frameKey = (hot ? 'h' : 'c') + Math.round(ratio * 28) + (state.island || '') + Math.floor(now / 90) % 6;
-    for (const seat of waiting) {
+    for (const seat of seats) {
+      moving = true;
+      const frameKey = (hot ? 'h' : 'c') + seconds + ':' + Math.floor(now / 90) % 6 + (state.island || '');
       let item = glasses.get(seat);
       if (!item) {
         const canvas = document.createElement('canvas');
@@ -1342,7 +1412,7 @@ export function createTable(canvas, hooks) {
         canvas.height = 168;
         const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false}));
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false, toneMapped: false}));
         scene.add(sprite);
         item = {canvas, tex, sprite, key: ''};
         glasses.set(seat, item);
@@ -1353,12 +1423,13 @@ export function createTable(canvas, hooks) {
       const size = (rel === 0 ? 0.78 : 0.5) * (hot ? 1 + Math.sin(now / 140) * 0.05 : 1);
       item.sprite.scale.set(size * 0.72, size, 1);
       if (item.key !== frameKey) {
-        drawHourglass(item.canvas, ratio, hot);
+        drawHourglass(item.canvas, ratio, hot, seconds);
         item.tex.needsUpdate = true;
         item.key = frameKey;
+        moving = true;
       }
     }
-    return true;
+    return moving;
   }
 
   function frame(now) {

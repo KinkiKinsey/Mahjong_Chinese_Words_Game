@@ -62,6 +62,7 @@ function need(ok, msg) {
 export function seedRound(room, nextPhantom) {
   room.ashes = [];
   room.heat = 0;
+  room.due = [];
   room.burn = null;
   room.ability = '';
   room.offer = null;
@@ -101,9 +102,25 @@ function noteMotion(room, motion) {
   room.motion = {id: room.motionSeq, ...motion};
 }
 
-export function beginTurn(room, phase) {
+export function beginTurn(room, phase, finish) {
   room.reveal = null;
   room.verdict = null;
+  room.burn = null;
+  if (islandAt(room) === 'volcano' && room.due?.includes(room.active)) {
+    if (room.deck.length < 1) {
+      room.due = [];
+      finish(room, '流局');
+      return;
+    }
+    const seat = room.active;
+    const hand = room.hands[seat];
+    const lost = hand.splice(randomInt(hand.length), 1)[0];
+    const got = room.deck.pop();
+    hand.push(got);
+    room.ashes.push(lost);
+    room.burn = [{seat, lost: room.tiles[lost], got: room.tiles[got]}];
+    room.due = room.due.filter(n => n !== seat);
+  }
   if (islandAt(room) === 'swap') {
     room.offer = shuffle(['trade', 'recast', 'blind']);
     room.ability = '';
@@ -119,21 +136,7 @@ export function afterDiscard(room, phase, finish) {
   room.heat = (room.heat || 0) + 1;
   if (room.heat < 4) return false;
   room.heat = 0;
-  if (room.deck.length < 4) {
-    finish(room, '流局');
-    return true;
-  }
-  const burn = [];
-  for (let seat = 0; seat < 4; seat++) {
-    const hand = room.hands[seat];
-    const lost = hand.splice(randomInt(hand.length), 1)[0];
-    const got = room.deck.pop();
-    hand.push(got);
-    room.ashes.push(lost);
-    burn.push({seat, lost: room.tiles[lost], got: room.tiles[got]});
-  }
-  room.burn = burn;
-  room.notice = '本巡结束';
+  room.due = [0, 1, 2, 3];
   return false;
 }
 
@@ -382,7 +385,8 @@ export function present(room, seat, view) {
   view.island = islandAt(room);
   view.islandName = ISLANDS[view.island]?.name || '';
   view.route = room.mode === 'tour' ? (room.route || []) : [];
-  view.events = (room.events || []).slice(-8).map(({id, from, to, face}) => ({id, from, to, face}));
+  view.events = (room.events || []).filter(item => !item.self).slice(-8).map(({id, from, to, face}) => ({id, from, to, face}));
+  view.marks = [];
   view.heat = islandAt(room) === 'volcano' ? (room.heat || 0) : null;
   view.beat = room.beat || '';
   view.ability = room.ability || '';
@@ -420,9 +424,7 @@ export function present(room, seat, view) {
   }));
   view.counts = (view.counts || []).map(() => null);
   view.active = seat === room.active ? seat : -1;
-  view.emote = null;
   view.events = [];
-  view.waiting = seat === room.active ? [seat] : [];
   view.burn = null;
   view.notice = room.phase === 'guess' ? '猜作者' : '';
   return view;

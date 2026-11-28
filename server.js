@@ -155,7 +155,7 @@ function start(r){
   r.emote=null;
   seedRound(r,planted);
   if(nextWall!=null){while(r.deck.length>nextWall)r.ashes.push(r.deck.shift());nextWall=null}
-  beginTurn(r,phase)
+  beginTurn(r,phase,finish)
 }
 function end(r,winner){
   if(winner===null)return finish(r,'流局');
@@ -199,7 +199,7 @@ function discard(r,id){
   if(r.people[r.active]?.bot)r.beat=r.people[r.active].name+'打出「'+face+'」';
   if(++r.count>=32||!r.deck.length)return end(r,null);
   if(afterDiscard(r,phase,finish))return;
-  r.active=(r.active+1)%4;beginTurn(r,phase)
+  r.active=(r.active+1)%4;beginTurn(r,phase,finish)
 }
 function tick(r){
   if(!r.until||Date.now()<r.until)return;
@@ -304,7 +304,6 @@ function move(r,i,b){
     need(Number.isInteger(to)&&to>=0&&to<r.people.length&&to!==i&&r.people[to],'请选择一位对手');
     need(faces.has(b.face),'没有这个表情');
     need(!r.people[i].emoteAt||Date.now()-r.people[i].emoteAt>=1200,'表情发得太快了');
-    need(!(islandAt(r)==='night'&&!['lobby','ended','finished'].includes(r.phase)),'暗夜岛不能发定向表情');
     r.people[i].emoteAt=Date.now();
     const ev={id:(r.eventSeq=(r.eventSeq||0)+1),from:i,to,face:b.face,at:r.people[i].emoteAt};
     r.events=r.events||[];r.events.push(ev);if(r.events.length>24)r.events.shift();

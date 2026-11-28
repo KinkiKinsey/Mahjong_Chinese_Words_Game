@@ -107,13 +107,7 @@
    music();
   });
  }
- async function effect(key) {
-  if (muted || !ctx || ctx.state !== 'running' || document.hidden) return;
-  try {
-   const bytes = await buffer(key);
-   if (!document.hidden && !muted) play(bytes, false, 0.45);
-  } catch {}
- }
+ async function effect() {}
  function tryAuto() {
   if (muted || document.hidden || !musicEl.src) return;
   if (navigator.audioSession) navigator.audioSession.type = 'playback';

@@ -75,7 +75,7 @@ header{padding-top:max(8px,env(safe-area-inset-top));background:#1b141b;border-b
 #entry button{margin-top:8px}
 #booting{padding:24px 16px}
 #stage{position:absolute;inset:0}
-#stage canvas{width:100%;height:100%;display:block;touch-action:none}
+#stage canvas{position:relative;z-index:0;width:100%;height:100%;display:block;touch-action:none}
 #dock{background:#1b141b;padding-top:6px;padding-bottom:max(8px,env(safe-area-inset-bottom));border-top:1px solid #e7c791}
 #app.playing #dock{max-height:none;overflow:visible}
 #app.playing #hint,#app.playing #farewell,#app.playing #sentence{margin:0 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -96,7 +96,7 @@ header{padding-top:max(8px,env(safe-area-inset-top));background:#1b141b;border-b
 #editor input{flex:1 1 180px;min-width:0}
 #tools{margin-top:6px}
 #tools button{background:#2a2118;color:#f8efd9;border:1px solid #786556}
-#flys{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#flys{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
 .fly{position:absolute;left:var(--sx);top:var(--sy);z-index:5;width:max-content;max-width:78%;transform:translate(-50%,-50%) scale(.4);animation:taunt 2.6s ease-in-out forwards;text-align:center;filter:drop-shadow(0 8px 8px rgba(0,0,0,.35))}
 .fly em{display:flex;justify-content:center;align-items:center;gap:6px;font-style:normal}
 .fly em img{width:28px;height:34px;border-radius:4px;background:#f7f0df}
@@ -327,10 +327,11 @@ header{border-bottom:1px solid #e7c791}
 #pokeFaces{display:flex;flex-wrap:wrap;gap:6px}
 #pokeFaces button{min-width:64px;min-height:44px;background:#fff4d9;color:#14221c;border:0;border-radius:2px}
 #pokeLog{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:4;margin:0;text-align:center;color:#fff4d9;pointer-events:none}
-#flys{position:absolute;inset:0;pointer-events:none;overflow:visible}
+#flys{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:visible}
 .fx{position:fixed;z-index:7;font-size:28px;pointer-events:none}
 #handList{min-height:44px;margin:0 0 6px;background:transparent;color:#f4efe4;border:1px solid #3c463c}
 #maskSheet{width:min(360px,calc(100vw - 24px));background:#101c25;color:#fff4d9;border:1px solid #8b4dff;border-radius:8px;padding:16px}
+#maskSheet[open]{position:fixed;z-index:32;left:50%;top:16%;transform:translateX(-50%);margin:0}
 #maskSheet .mask-real{font-size:22px}
 #maskSheet .mask-real b{font-size:36px}
 #maskSheet input{width:100%;min-height:52px;font-size:28px;text-align:center}
@@ -356,6 +357,7 @@ header{border-bottom:1px solid #e7c791}
 #app.playing.live #rail{position:fixed;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));left:auto;bottom:auto;z-index:8;display:flex;flex-direction:row;flex-wrap:nowrap;align-items:flex-start;gap:6px;width:auto;height:auto;padding:0;background:transparent;pointer-events:none}
 #app.playing.live #rail>*{pointer-events:auto}
 #app.playing.live #emote,#app.playing.live #sideMore{position:static;grid-row:auto;grid-column:auto}
+#app.playing.live #emoteBox{top:calc(52px + env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));bottom:auto;left:auto;width:min(360px,calc(100vw - 16px));z-index:30}
 #app.playing.live #emote,#app.playing.live #sideMore summary,#app.playing.live #soundToggle,#app.playing.live #ledger{min-height:40px;padding:8px 14px;background:#f4efe4;color:#14221c;border-radius:999px}
 @media (max-width:700px){
   #app.playing.live #rail{left:auto;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));width:max-content;max-width:calc(100vw - 16px);justify-content:flex-end;z-index:20}

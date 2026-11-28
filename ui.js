@@ -49,7 +49,7 @@ const islandBrief = {
   ],
   volcano: [
     ['play', '玩法', '每个人打出一张，然后等熔岩加一格。'],
-    ['spec', '到四格', '四格满了，每人烧掉自己的一张，再补一张新的。你能看见自己烧掉的字。'],
+    ['spec', '到四格', '四个人都打过一张以后，轮到谁，谁就烧掉自己的一张，再补一张。不会在别人的回合烧你的牌。'],
     ['win', '怎么赢', '胡牌 +1。'],
     ['lose', '怎么输', '牌墙不够补了，这一局停下，谁都不加分。']
   ],
@@ -60,7 +60,7 @@ const islandBrief = {
     ['lose', '怎么输', '假字被发现，你 -2。发现的人，每人 +1。']
   ],
   night: [
-    ['play', '玩法', '名字藏起来。每打一步，座位就换。这里不能发表情。'],
+    ['play', '玩法', '名字藏起来。每打一步，座位就换。表情可以发给别人，挂在对方头上。'],
     ['spec', '然后', '别人猜这句话是谁写的。猜对打勾，没猜对打一个叉。'],
     ['win', '怎么赢', '猜你的人不到两个，你 +3，其他人 -1。'],
     ['lose', '怎么输', '两个人猜对，你 -3，其他人 +1。']
@@ -377,11 +377,14 @@ function ensureTable() {
         act('pick', {n});
       },
       onSeat(seat) {
-        if (!state || state.phase !== 'aim' || state.ability !== 'trade' || state.seat !== state.active) return;
-        if (seat === state.seat || !state.people[seat]) return;
-        aimSeat = seat;
-        say('和 ' + state.people[seat].name + ' 各换一张。再点确认。');
-        paint();
+        if (!state || seat === state.seat || !state.people[seat]) return;
+        if (state.phase === 'aim' && state.ability === 'trade' && state.seat === state.active) {
+          aimSeat = seat;
+          say('和 ' + state.people[seat].name + ' 各换一张。再点确认。');
+          paint();
+          return;
+        }
+        openEmote(seat);
       },
       onArrange(ids) {
         if (!state?.hand?.length) return;
@@ -479,8 +482,7 @@ function paint() {
     }
     board.append(cell);
   }
-  el('emote').hidden = !!s.night;
-  if (s.night) el('emoteBox').hidden = true;
+  el('emote').hidden = false;
   const actions = el('actions');
   actions.replaceChildren();
   const canDrop = mine && ['compose', 'discard'].includes(s.phase);
@@ -588,8 +590,9 @@ function paint() {
   paintLedger(s);
   ensureTable();
   table?.setMood?.(look);
-  table?.sync(s, {order, selected, pending: pendingDiscard, fresh: freshTile, pair});
-  const showDock = !el('flames').hidden || !el('cast').hidden || el('actions').childElementCount > 0 || !el('editor').hidden || !el('detail').hidden;
+  const marks = emoteMarks(s);
+  table?.sync(s, {order, selected, pending: pendingDiscard, fresh: freshTile, pair, marks});
+  const showDock = !el('cast').hidden || el('actions').childElementCount > 0 || !el('editor').hidden || !el('detail').hidden;
   el('dock').hidden = !showDock;
   clock();
   playEvents(s);
@@ -653,7 +656,7 @@ function coachHint(s) {
   if (s.island === 'volcano' && !['lobby', 'ended', 'finished'].includes(s.phase)) {
     const burned = (s.burn || []).find(item => item.seat === s.seat && item.lost);
     if (burned) return `你的「${burned.lost}」烧掉了，补进的是「${burned.got}」。手里还是这么多张。`;
-    return `熔岩 ${s.heat || 0}/4。四个人都打出一张，熔岩加 1 格。到 4 格时，烧掉你自己的一张，再补一张新的。`;
+    return '四个人都打过一张以后，轮到你，才烧掉你自己的一张，再补一张。';
   }
   if (s.island === 'lie' && !['lobby', 'ended', 'finished'].includes(s.phase)) {
     const blank = (s.hand || []).find(tile => tile.phantom && !tile.mask);
@@ -666,7 +669,7 @@ function coachHint(s) {
   if (s.island === 'night' && !['lobby', 'ended', 'finished'].includes(s.phase)) {
     if (s.phase === 'guess' && !s.author) return '名字被打乱了。点你觉得写下这句话的人。不要看座位，座位每次都在换。';
     if (s.phase === 'guess') return '等别人猜。两个人猜对，你会得到一个紫色的叉。';
-    return '三个人都叫匿名，位置刚换过。这里不能发表情。先摸一张，再打一张。';
+    return '三个人都叫匿名，位置刚换过。点头像，或点发表情，可以把表情发给别人。';
   }
   if (s.island === 'swap') {
     if (s.phase === 'gift') return mine
@@ -919,41 +922,12 @@ function paintScene() {
   el('scene').hidden = true;
 }
 
-function paintFlames(s) {
+function paintFlames() {
   const box = el('flames');
   if (!box) return;
-  const playing = s.island === 'volcano' && !['lobby', 'ended', 'finished'].includes(s.phase);
-  if (playing && s.burn && s.ashes) {
-    const key = (s.match || 0) + ':' + (s.round || 0) + ':' + s.ashes;
-    if (key !== burnBarKey) {
-      burnBarKey = key;
-      burnBarUntil = performance.now() + 3400;
-      setTimeout(() => { if (state) paint(); }, 3440);
-    }
-  }
-  const burning = playing && performance.now() < burnBarUntil;
-  box.hidden = !playing;
-  box.classList.toggle('burning', burning);
-  if (!playing) return;
-  const heat = burning ? 4 : Math.max(0, Math.min(4, s.heat || 0));
-  const prev = Number(box.dataset.heat ?? -1);
-  const mode = burning ? 'burn' : 'hold';
-  if (box.childElementCount && prev === heat && box.dataset.mode === mode) return;
+  box.hidden = true;
+  box.classList.remove('burning');
   box.replaceChildren();
-  const track = document.createElement('span');
-  track.className = 'lava-bar';
-  const fill = document.createElement('b');
-  if (!burning) fill.style.width = (heat / 4 * 100) + '%';
-  track.append(fill);
-  box.append(track);
-  for (let n = 0; n < 4; n++) {
-    const pip = document.createElement('i');
-    pip.textContent = '🔥';
-    if (n < heat) pip.className = n === heat - 1 && heat > prev && prev >= 0 ? 'on pop' : 'on';
-    box.append(pip);
-  }
-  box.dataset.heat = String(heat);
-  box.dataset.mode = mode;
 }
 
 function paintFlat() {
@@ -1070,12 +1044,22 @@ function paintRack() {
   }
 }
 
+function emoteMarks(s) {
+  if (!s.emote) return [];
+  const face = faces.find(entry => entry[0] === s.emote.face);
+  return face ? [{seat: s.emote.to, glyph: face[2]}] : [];
+}
+
+function seenRel(s, seat) {
+  if (!s?.night || seat === s.seat) return (seat - s.seat + 4) % 4;
+  const others = [0, 1, 2, 3].filter(index => index !== s.seat);
+  const mixed = mixSeats(others, (s.stage || 1) * 17 + (s.round || 1));
+  return [3, 2, 1][mixed.indexOf(seat)];
+}
+
 function openEmote(seat) {
-  if (!state || seat === state.seat || !state.people[seat]) return;
-  if (state.night) {
-    say('暗夜岛不能发表情');
-    return;
-  }
+  if (!state || !state.people[seat]) return;
+  if (seat === state.seat) return;
   if (state.phase === 'aim' && state.ability === 'trade' && state.seat === state.active) {
     aimSeat = seat;
     el('emoteBox').hidden = true;
@@ -1089,14 +1073,17 @@ function openEmote(seat) {
 
 function renderEmotes(s) {
   if (emoteTo != null && !s.people[emoteTo]) emoteTo = null;
-  el('emoteWho').textContent = emoteTo == null ? '先选一个对手' : '发给 ' + s.people[emoteTo].name;
   const targets = el('emoteTargets');
   targets.replaceChildren();
+  targets.hidden = false;
+  const place = {1: '右边', 2: '对面', 3: '左边'};
+  const who = emoteTo == null ? '' : (s.night ? (place[seenRel(s, emoteTo)] || '匿名') : s.people[emoteTo].name);
+  el('emoteWho').textContent = emoteTo == null ? '先选一个对手' : '发给 ' + who;
   s.people.forEach((person, index) => {
     if (index === s.seat) return;
     const node = document.createElement('button');
     node.type = 'button';
-    node.append(seatFace(person), document.createTextNode(person.name));
+    node.append(seatFace(person), document.createTextNode(s.night ? ({1: '右边', 2: '对面', 3: '左边'}[seenRel(s, index)] || '匿名') : person.name));
     node.onclick = () => {
       emoteTo = index;
       renderEmotes(state);
@@ -1115,12 +1102,12 @@ function renderEmotes(s) {
     label.textContent = name;
     node.append(mark, label);
     node.onclick = () => {
-      pokeAudio();
       if (emoteTo == null) {
-        say('先选一个对手');
+        say('先点上面一位对手，再点表情');
         return;
       }
       act('emote', {to: emoteTo, face: id});
+      el('emoteBox').hidden = true;
     };
     grid.append(node);
   }
@@ -1208,7 +1195,8 @@ function blip(ctx, freq, time, dur, type, volume) {
   return osc;
 }
 
-function joke(kind) {
+function joke() {
+  return;
   const ctx = pokeAudio();
   if (!ctx || ctx.state !== 'running') return;
   const t = ctx.currentTime;
@@ -1559,7 +1547,7 @@ function openMask(tile) {
   maskId = tile.id;
   el('maskReal').textContent = tile.real || '';
   el('maskFake').value = '';
-  el('maskSheet').showModal();
+  el('maskSheet').show();
   el('maskSheet').dataset.opened = String(performance.now());
   el('maskFake').focus();
 }
@@ -1581,11 +1569,7 @@ el('maskSheet').addEventListener('click', event => {
   table?.clearZoom?.();
 });
 el('emote').onclick = () => {
-  if (state?.night) {
-    say('暗夜岛不能发表情');
-    return;
-  }
-  pokeAudio();
+  if (el('maskSheet')?.open) el('maskSheet').close();
   el('emoteBox').hidden = !el('emoteBox').hidden;
   if (state && !el('emoteBox').hidden) renderEmotes(state);
 };
