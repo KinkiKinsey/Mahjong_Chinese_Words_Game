@@ -259,7 +259,7 @@ header{border-bottom:1px solid #e7c791}
 .cast-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
 .cast-row button{min-height:44px;padding:6px 4px 8px;background:#182830;color:#fff4d9;border:0;border-radius:2px}
 .cast-row button.portrait{padding:0;overflow:hidden}
-.cast-row button.portrait img{display:block;width:100%;height:auto;aspect-ratio:2/3.6;object-fit:contain;object-position:center bottom;background:#1b141b}
+.cast-row button.portrait img{display:block;width:100%;height:auto;aspect-ratio:418/941;object-fit:contain;object-position:center;background:#1b141b}
 .cast-row button.portrait span{display:block;padding:4px 2px 6px;font-size:13px}
 .cast-row button.portrait small{display:block;font-size:11px;opacity:.8}
 .role-line,.mode-now,.letter p{margin:6px 0;font-size:13px;line-height:1.45}

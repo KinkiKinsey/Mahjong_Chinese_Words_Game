@@ -27,7 +27,7 @@ function roleCanvas(role) {
   const scale = Math.max(320 / img.naturalWidth, 400 / img.naturalHeight);
   const w = img.naturalWidth * scale;
   const h = img.naturalHeight * scale;
-  ctx.drawImage(img, (320 - w) / 2, (400 - h) / 2, w, h);
+  ctx.drawImage(img, (320 - w) / 2, (400 - h) * 0.2, w, h);
   roleFaces.set(role, canvas);
   return canvas;
 }

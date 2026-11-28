@@ -699,7 +699,7 @@ function paintCast() {
     node.type = 'button';
     node.className = 'portrait';
     const photo = document.createElement('img');
-    photo.src = '/cast/' + role.id + '.jpg';
+    photo.src = '/cast/' + role.id + '.jpg?v=panel';
     photo.alt = role.name;
     const caption = document.createElement('span');
     caption.append(document.createTextNode(role.name));
