@@ -367,19 +367,25 @@ header{border-bottom:1px solid #e7c791}
 #flames{display:flex;justify-content:center;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 16px);margin:2px auto 8px;padding:6px 12px 6px 10px;background:#2a120e;border:1px solid #ffb15a;border-radius:999px;box-shadow:0 0 18px #ff6a2a88}
 #flames .lava-bar{width:72px;height:10px;border-radius:999px;background:#3a120c;overflow:hidden;box-shadow:inset 0 0 0 1px #ffb15a55}
 #flames .lava-bar b{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff6a2a,#ffd0a8);box-shadow:0 0 10px #ff6a2a}
-#flames i{width:34px;height:34px;display:grid;place-items:center;font-style:normal;font-size:26px;opacity:.28;filter:grayscale(1)}
+#app.playing.live #flames{position:fixed;z-index:18;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%)}
+#app.playing.live:has(#actions button) #flames{bottom:max(86px,calc(74px + env(safe-area-inset-bottom)))}
+#flames i{width:34px;height:34px;display:grid;place-items:center;font-style:normal;font-size:26px;opacity:.72;filter:grayscale(1)}
 #flames i.on{opacity:1;filter:none;text-shadow:0 0 12px #ff6a2a,0 0 3px #fff1c2}
 #flames i.pop{animation:flame .45s ease}
+#flames.burning .lava-bar b{width:0;animation:lavaBurn 2.4s ease-in forwards}
+#flames.burning i{opacity:1;filter:none;animation:flame .55s ease infinite}
+@keyframes lavaBurn{0%{width:8%}55%{width:70%}100%{width:100%;filter:brightness(1.5)}}
 @keyframes flame{from{transform:scale(.2) rotate(-12deg)}to{transform:none}}
 #playNote{margin:0 0 8px;color:#e7e1d4;font-size:14px}
 #lexDrop.danger{background:#c23b2e;color:#fff8f4}
 #app.playing #editor input{display:none}
 #app:not(.playing){background:#1b141b}
-#app:not(.playing) #main{display:grid;align-items:center;justify-content:start;justify-items:start;min-height:100dvh;padding:64px 24px 64px clamp(16px,3vw,48px);background:#1b141b url('/cast/login.png') right center / cover no-repeat}
+#app:not(.playing) #main{display:grid;align-items:center;justify-content:start;justify-items:start;min-height:100dvh;padding:64px 24px 64px clamp(16px,3vw,48px);background:#18141b url('/cast/login-desk.png') right center / cover no-repeat}
 #app:not(.playing) #entry{width:min(300px,48vw);margin:0;padding:0;background:transparent}
 #app:not(.playing) #entry .kicker{margin:0 0 12px;color:#e7c791;font-size:14px;letter-spacing:.28em}
 #app:not(.playing) #entry h2{margin:0;color:#f8efd9;font-size:clamp(46px,5vw,82px);font-weight:500;letter-spacing:.05em;line-height:1.12}
-#app:not(.playing) #entry .quote{margin:14px 0 32px;color:#ded0bb;font-family:"Songti SC","STSong",serif}
+#app:not(.playing) #entry .quote{margin:14px 0 8px;color:#ded0bb;font-family:"Songti SC","STSong",serif}
+#app:not(.playing) #entry .tagline{margin:0 0 28px;color:#c5ad89;font-size:14px;letter-spacing:.2em}
 #app:not(.playing) #entry label{display:block;margin:12px 0 6px;color:#ded0bb;font-size:14px}
 #app:not(.playing) #entry input{width:100%;height:46px;margin:0;padding:0 12px;border:1px solid #786556;border-radius:4px;background:#20191fe8;color:#f8efd9;font-size:16px}
 #app:not(.playing) #entry input::placeholder{color:#af9f93}
@@ -405,7 +411,8 @@ header{border-bottom:1px solid #e7c791}
   #app:not(.playing) #entry{position:relative;z-index:1;width:100%;margin:-112px 0 0;padding:0 clamp(22px,6vw,36px) max(24px,env(safe-area-inset-bottom))}
   #app:not(.playing) #entry .kicker{margin:0;color:#f1d3a4;font-size:13px;letter-spacing:.26em}
   #app:not(.playing) #entry h2{font-family:"Songti SC","Noto Serif CJK SC",serif;font-size:clamp(48px,13vw,68px);font-weight:500;letter-spacing:.08em;line-height:1.08;margin:5px 0 0}
-  #app:not(.playing) #entry .quote{margin:13px 0 24px;color:#dacbb9;font-size:16px}
+  #app:not(.playing) #entry .quote{margin:13px 0 8px;color:#dacbb9;font-size:16px}
+  #app:not(.playing) #entry .tagline{margin:0 0 18px;color:#c5ad89;letter-spacing:.16em}
   #app:not(.playing) #entry input,#app:not(.playing) #entry button{min-height:48px;border-radius:5px}
   #app:not(.playing) #entry .main{background:#eacda0;color:#251c1b;margin:14px 0 9px}
   #app:not(.playing) #entry .row{gap:9px}
@@ -444,3 +451,6 @@ header{border-bottom:1px solid #e7c791}
   #flatRiver{grid-column:1;grid-row:2}
   #rack{grid-column:2;grid-row:1 / span 2;align-self:end}
 }
+#story{position:fixed;inset:0;z-index:40;display:none;background:#101014}
+#story.open{display:block}
+#storyFrame{width:100%;height:100%;border:0;background:#101014}

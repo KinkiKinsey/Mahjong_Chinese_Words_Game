@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1b141b">
-<title>五岛失约 · 文字麻将</title>
+<title>文字麻将 · 五岛试炼</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/scene.css">
 </head>
@@ -21,16 +21,17 @@
   <p id="msg" role="status"></p>
   <div id="main">
     <section id="entry" aria-labelledby="heading">
-      <p class="kicker">文字麻将</p>
-      <h2 id="heading">五岛失约</h2>
-      <p class="quote">「明晚的奏乐，你们少了一个人。」</p>
+      <p class="kicker">五岛试炼</p>
+      <h2 id="heading">文字麻将</h2>
+      <p class="quote">「神明曾以语言分隔世人，如今，祂欲让世人忘却语言。」</p>
+      <p class="tagline">以字成牌，以文为契。</p>
       <label for="nick">你的昵称</label>
       <input id="nick" maxlength="12" autocomplete="nickname" enterkeyhint="done" placeholder="牌桌上怎么称呼你？">
       <div id="joinBox" hidden>
         <label for="code">六位房号</label>
         <input id="code" inputmode="numeric" maxlength="6" enterkeyhint="go" placeholder="输入好友分享的房号" aria-label="房号">
       </div>
-      <button class="main" id="create" type="button">创建好友房</button>
+      <button class="main" id="create" type="button">进入房间</button>
       <div class="row">
         <button id="joinOpen" type="button">加入房间</button>
         <button id="solo" type="button">和机器人玩</button>
@@ -127,6 +128,9 @@
   <p id="helpBase">点头像发表情。准备、打牌、认可时都能发。摸一张，点手牌，再打出。八张排成一句，申请胡牌。两种认可就过。</p>
   <p><button id="helpClose" type="button">返回</button></p>
 </dialog>
+<section id="story" hidden aria-label="故事序章">
+  <iframe id="storyFrame" title="故事序章"></iframe>
+</section>
 <script type="importmap">
 {"imports":{"three":"/three.module.js"}}
 </script>

@@ -403,7 +403,7 @@ test('chinese page and three.js are served',async()=>{
   assert.equal(home.status,200);
   assert.equal(home.type.includes('text/html'),true);
   assert.match(home.body,/文字麻将/);
-  assert.match(home.body,/创建好友房/);
+  assert.match(home.body,/进入房间/);
   assert.match(home.body,/申请胡牌/);
   assert.match(home.body,/发表情/);
   assert.match(home.body,/加入词库/);

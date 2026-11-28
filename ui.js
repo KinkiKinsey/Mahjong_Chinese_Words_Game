@@ -191,6 +191,8 @@ const powers = {
 };
 let state = null, order = [], selected = null, pendingDiscard = null, pendingDelete = null, busy = false, signature = '', table = null, emoteTo = null;
 let seenBurn = '', seenVerdict = '', seenPower = '', coverNoted = '';
+let burnBarKey = '';
+let burnBarUntil = 0;
 let tableMode = 'isle', tableIsle = 'plain', aimSeat = null, pair = [], seenEvents = new Set(), eventsReady = false, helpFocus = null, previewRole = '', modePick = null, launchSent = false;
 let flatFallback = false, listOpen = false, maskId = null;
 const codeFromLink = new URLSearchParams(location.search).get('room');
@@ -551,7 +553,7 @@ function paint() {
   ensureTable();
   table?.setMood?.(look);
   table?.sync(s, {order, selected, pending: pendingDiscard, fresh: freshTile, pair});
-  const showDock = !el('cast').hidden || el('actions').childElementCount > 0 || !el('editor').hidden || !el('detail').hidden;
+  const showDock = !el('flames').hidden || !el('cast').hidden || el('actions').childElementCount > 0 || !el('editor').hidden || !el('detail').hidden;
   el('dock').hidden = !showDock;
   clock();
   playEvents(s);
@@ -869,17 +871,28 @@ function paintScene() {
 function paintFlames(s) {
   const box = el('flames');
   if (!box) return;
-  const show = s.island === 'volcano' && !['lobby', 'finished'].includes(s.phase);
-  box.hidden = !show;
-  if (!show) return;
-  const heat = Math.max(0, Math.min(4, s.heat || 0));
+  const playing = s.island === 'volcano' && !['lobby', 'ended', 'finished'].includes(s.phase);
+  if (playing && s.burn && s.ashes) {
+    const key = (s.match || 0) + ':' + (s.round || 0) + ':' + s.ashes;
+    if (key !== burnBarKey) {
+      burnBarKey = key;
+      burnBarUntil = performance.now() + 3400;
+      setTimeout(() => { if (state) paint(); }, 3440);
+    }
+  }
+  const burning = playing && performance.now() < burnBarUntil;
+  box.hidden = !playing;
+  box.classList.toggle('burning', burning);
+  if (!playing) return;
+  const heat = burning ? 4 : Math.max(0, Math.min(4, s.heat || 0));
   const prev = Number(box.dataset.heat ?? -1);
-  if (box.childElementCount && prev === heat) return;
+  const mode = burning ? 'burn' : 'hold';
+  if (box.childElementCount && prev === heat && box.dataset.mode === mode) return;
   box.replaceChildren();
   const track = document.createElement('span');
   track.className = 'lava-bar';
   const fill = document.createElement('b');
-  fill.style.width = (heat / 4 * 100) + '%';
+  if (!burning) fill.style.width = (heat / 4 * 100) + '%';
   track.append(fill);
   box.append(track);
   for (let n = 0; n < 4; n++) {
@@ -889,6 +902,7 @@ function paintFlames(s) {
     box.append(pip);
   }
   box.dataset.heat = String(heat);
+  box.dataset.mode = mode;
 }
 
 function paintFlat() {
@@ -1393,11 +1407,46 @@ function seatName() {
   return name;
 }
 el('tarotPass').onclick = () => act('pass');
+let taleAfter = null;
+function storyPage(chapter) {
+  const folder = matchMedia('(max-width:700px)').matches ? 'mobile' : 'desktop';
+  return '/story/' + folder + '/chapter_0' + chapter + '.html';
+}
+function openTale(after) {
+  taleAfter = after;
+  el('story').hidden = false;
+  el('story').classList.add('open');
+  el('storyFrame').src = storyPage(1);
+  window.tableAudio?.narrate?.(true);
+}
+function closeTale() {
+  if (el('story').hidden) return;
+  el('storyFrame').src = 'about:blank';
+  el('story').classList.remove('open');
+  el('story').hidden = true;
+  window.tableAudio?.narrate?.(false);
+  const after = taleAfter;
+  taleAfter = null;
+  after?.();
+}
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin) return;
+  if (event.data?.type === 'story-complete') closeTale();
+});
+window.addEventListener('resize', () => {
+  if (el('story').hidden) return;
+  const frame = el('storyFrame');
+  const current = frame.contentWindow?.location?.pathname || '';
+  const chapter = current.match(/chapter_0(\d)/)?.[1];
+  if (!chapter) return;
+  const next = storyPage(chapter);
+  if (!current.endsWith(next)) frame.src = next;
+});
 let joining = false;
 function setJoin(on) {
   joining = on;
   el('joinBox').hidden = !on;
-  el('create').textContent = on ? '进入好友房' : '创建好友房';
+  el('create').textContent = on ? '进入好友房' : '进入房间';
   el('joinOpen').textContent = on ? '取消加入' : '加入房间';
   if (on) el('code').focus();
 }
@@ -1418,7 +1467,7 @@ function enter(op) {
     }
   }
   previewRole = '';
-  act(op, data);
+  openTale(() => act(op, data));
 }
 el('create').onclick = () => enter(joining ? 'join' : 'create');
 el('solo').onclick = () => enter('solo');
@@ -1575,6 +1624,10 @@ document.addEventListener('pointerdown', event => {
   if (table?.zoomed?.() && !event.target.closest('#maskSheet, #felt')) table.clearZoom();
 }, {passive: true});
 document.addEventListener('keydown', event => {
+  if (!el('story').hidden) {
+    if (event.key === 'Escape') closeTale();
+    return;
+  }
   if (event.target.matches('input, textarea')) return;
   if (state?.phase === 'lobby' && state.host && !state.launchAt && event.key === 'Enter') {
     event.preventDefault();

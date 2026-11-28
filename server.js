@@ -21,8 +21,16 @@ const fileTypes={
  'cast/qingxu-head.jpg':'image/jpeg',
  'cast/chengye-head.jpg':'image/jpeg',
  'cast/yinlv-head.jpg':'image/jpeg',
- 'cast/login.png':'image/png'
+ 'cast/login.png':'image/png',
+ 'cast/login-desk.png':'image/png',
+ 'cast/login-phone.png':'image/png'
 };
+for (let chapter = 1; chapter <= 6; chapter++) {
+  const name = '0' + chapter;
+  fileTypes['story/' + name + '.png'] = 'image/png';
+  fileTypes['story/desktop/chapter_' + name + '.html'] = 'text/html; charset=utf-8';
+  fileTypes['story/mobile/chapter_' + name + '.html'] = 'text/html; charset=utf-8';
+}
 for(const clip of ['harbor','claim','deal','discard','draw','join','lantern','propose','ready','reject','showdown','sort','teahouse','win'])fileTypes['audio/'+clip+'.wav']='audio/wav';
 for(const island of ['plain','volcano','lie','night','swap','stage'])fileTypes['scenes/'+island+'.jpg']='image/jpeg';
 fileTypes['showroom.html']='text/html; charset=utf-8';

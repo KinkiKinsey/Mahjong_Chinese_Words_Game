@@ -2,8 +2,8 @@
  const prefs = JSON.parse(localStorage.getItem('tableSoundPrefs') || '{}');
  const toggle = document.querySelector('#soundToggle');
  if (!toggle) return;
- let muted = prefs.muted === true || prefs.track === 'off';
- let ctx, phase = 'lobby', meld = false, island = '', request = 0, atTable = false, unlocked = false;
+ let muted = prefs.muted === true;
+ let ctx, phase = 'lobby', meld = false, island = '', request = 0, atTable = false, unlocked = false, narrating = false, heard = false;
  const musicEl = new Audio();
  musicEl.loop = true;
  musicEl.preload = 'auto';
@@ -46,6 +46,7 @@
  }
  function track() {
   if (muted) return 'off';
+  if (narrating) return 'volcano';
   if (!atTable) return 'login';
   if (['lobby', 'ended', 'finished'].includes(phase)) return 'lobby';
   if (island === 'volcano') return 'volcano';
@@ -69,9 +70,43 @@
   const started = musicEl.play();
   if (started) started.catch(() => {});
  }
+ musicEl.addEventListener('playing', () => { heard = true; });
  musicEl.addEventListener('canplay', () => {
-  if (unlocked && !muted && musicEl.paused) musicEl.play().catch(() => {});
+  if (unlocked && !muted && musicEl.paused) musicEl.play().then(() => { heard = true; }).catch(() => {});
  });
+ let fade = 0;
+ function fadeTo(target, done) {
+  cancelAnimationFrame(fade);
+  const step = () => {
+   const now = musicEl.volume;
+   if (Math.abs(target - now) < 0.02) {
+    musicEl.volume = target;
+    done?.();
+    return;
+   }
+   musicEl.volume = Math.max(0, Math.min(0.22, now + Math.sign(target - now) * 0.015));
+   fade = requestAnimationFrame(step);
+  };
+  fade = requestAnimationFrame(step);
+ }
+ function narrate(on) {
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  unlocked = true;
+  if (on) {
+   narrating = true;
+   musicEl.volume = 0;
+   music();
+   const started = musicEl.play();
+   if (started) started.then(() => { heard = true; }).catch(() => {});
+   fadeTo(muted ? 0 : 0.22);
+   return;
+  }
+  fadeTo(0, () => {
+   narrating = false;
+   musicEl.volume = 0.22;
+   music();
+  });
+ }
  async function effect(key) {
   if (muted || !ctx || ctx.state !== 'running' || document.hidden) return;
   try {
@@ -80,20 +115,19 @@
   } catch {}
  }
  function tryAuto() {
-  if (muted || document.hidden) return;
-  unlocked = true;
+  if (muted || document.hidden || !musicEl.src) return;
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
   const started = musicEl.play();
-  if (started) started.catch(() => { unlocked = false; });
+  if (started) started.then(() => { unlocked = true; heard = true; }).catch(() => {});
  }
  tryAuto();
  window.addEventListener('pageshow', tryAuto);
- let holdToggle = false;
  function gesture(event) {
-  if (!unlocked && event.target?.closest?.('#soundToggle')) holdToggle = true;
+  if (event.target?.closest?.('#soundToggle, #create, #solo, #storyNext, #storySkip')) return;
   unlocked = true;
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
-  music();
+  const started = musicEl.play();
+  if (started) started.then(() => { heard = true; }).catch(() => {});
   try {
    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
    if (ctx.state !== 'running') ctx.resume().catch(() => {});
@@ -113,9 +147,16 @@
   music();
  }
  toggle.onclick = () => {
-  if (holdToggle) {
-   holdToggle = false;
+  if (!heard) {
    muted = false;
+   unlocked = true;
+   if (navigator.audioSession) navigator.audioSession.type = 'playback';
+   if (!musicEl.src) {
+    musicEl.src = '/audio/login.m4a';
+    musicEl.dataset.key = 'login';
+   }
+   const started = musicEl.play();
+   if (started) started.then(() => { heard = true; }).catch(() => {});
    save();
    return;
   }
@@ -143,7 +184,7 @@
   else if (next.phase === 'compose') effect(next.remaining < old.remaining ? 'draw' : 'claim');
   else if (next.phase === 'take') effect('discard');
  }
- window.tableAudio = {effect, transition, gate() {
+ window.tableAudio = {effect, transition, narrate, gate() {
   atTable = false;
   phase = 'lobby';
   island = '';
