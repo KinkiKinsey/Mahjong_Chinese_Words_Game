@@ -512,13 +512,13 @@ test('a night table hides seats and a volcano still spends four tiles',async()=>
   assert.equal(sent.emote.from,1);
   assert.equal(sent.emote.to,0);
   assert.equal(sent.emote.face,'guzhang');
-  assert.equal(sent.events.length,0);
+  assert.deepEqual(sent.events.at(-1),{id:sent.emote.id,from:1,to:0,face:'guzhang'});
   assert.equal(sent.people[0].name,'匿名');
   const watch=await night(0);
   assert.equal(watch.people[1].name,'匿名');
   assert.equal(watch.emote.to,0);
   assert.equal(watch.emote.from,1);
-  assert.equal(watch.events.length,0);
+  assert.deepEqual(watch.events.at(-1),{id:sent.emote.id,from:1,to:0,face:'guzhang'});
   const mine=await night(0);
   assert.equal(mine.active,0);
   assert.equal(mine.people[0].name,'甲');

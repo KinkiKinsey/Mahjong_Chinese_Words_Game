@@ -424,7 +424,6 @@ export function present(room, seat, view) {
   }));
   view.counts = (view.counts || []).map(() => null);
   view.active = seat === room.active ? seat : -1;
-  view.events = [];
   view.burn = null;
   view.notice = room.phase === 'guess' ? '猜作者' : '';
   return view;

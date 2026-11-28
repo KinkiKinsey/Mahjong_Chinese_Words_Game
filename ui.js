@@ -1114,7 +1114,7 @@ function renderEmotes(s) {
 }
 
 function seatSpot(seat) {
-  const rel = (seat - state.seat + 4) % 4;
+  const rel = state?.night ? seenRel(state, seat) : (seat - state.seat + 4) % 4;
   return [['50%', '70%'], ['76%', '52%'], ['50%', '36%'], ['24%', '52%']][rel];
 }
 
@@ -1123,7 +1123,6 @@ function seatBox(seat) {
 }
 
 function playEvents(s) {
-  if (s.night) return;
   const list = s.events || [];
   if (!eventsReady) {
     for (const item of list) seenEvents.add(item.id);
