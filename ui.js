@@ -42,40 +42,42 @@ const roles = [
 const letter = '巡演前夜，一封烫金船票送到四人手中。背面只有一句话：「明晚的奏乐，你们少了一个人。」落款是四个人自己的笔迹。为了找回那个会消失的队友，他们登上五岛。这里每一桌麻将，都会拼出一段尚未发生的记忆。';
 const islandBrief = {
   plain: [
-    ['play', '玩法', '摸一张，打一张。手里先是 7 张。'],
-    ['win', '怎么赢', '八个字排成一句，两个人点认可，+1 分。'],
-    ['lose', '怎么输', '两个人不认可，这句不算，继续打。'],
-    ['spec', '特别', '一共三局。刚拿到的字，也可以马上打出去。']
+    ['play', '玩法', '先摸一张。再点一张打出去。手里先是 7 张。'],
+    ['win', '怎么赢', '凑满八张，排成一句。两个人点认可，你 +1 分。'],
+    ['lose', '怎么输', '两个人不认可。这句不算，你再打一张。'],
+    ['spec', '特别', '刚拿到的字，也可以马上打出去。']
   ],
   volcano: [
-    ['play', '玩法', '摸打和普通牌一样。四个人都打过一张，熔岩 +1。'],
-    ['win', '怎么赢', '胡牌 +1。熔岩到 4，每人烧掉一张，再补一张。'],
-    ['lose', '怎么输', '牌不够补，这一局不算，谁都不加分。'],
-    ['spec', '特别', '你看得到自己烧掉的字，和补进来的字。']
+    ['play', '玩法', '每个人打出一张，然后等熔岩加一格。'],
+    ['spec', '到四格', '四格满了，每人烧掉自己的一张，再补一张新的。你能看见自己烧掉的字。'],
+    ['win', '怎么赢', '胡牌 +1。'],
+    ['lose', '怎么输', '牌墙不够补了，这一局停下，谁都不加分。']
   ],
   lie: [
-    ['play', '玩法', '紫边是幻影。双击它会放大，点外面缩回去。写一个假字，确认后不能改。'],
-    ['win', '怎么赢', '句子是真的，胡牌 +3。没人质疑的幻影，胡牌 +1。'],
-    ['lose', '怎么输', '幻影被抓住，作者 -2。抓对的人，每人 +1。'],
-    ['spec', '特别', '先认可句子，再秘密选质疑或放行。']
+    ['play', '玩法', '紫边的牌是假的。点它，写一个假字，再点确认。确认以后不能改。'],
+    ['spec', '然后', '先看这句话认不认可。再选质疑，或放行。'],
+    ['win', '怎么赢', '句子是真的，胡牌 +3。假字没人发现，胡牌 +1。'],
+    ['lose', '怎么输', '假字被发现，你 -2。发现的人，每人 +1。']
   ],
   night: [
-    ['play', '玩法', '名字藏起来。每走一步座位就换。不能发表情。'],
-    ['win', '怎么赢', '猜对作者的人不到两个，作者 +3，其他人 -1。'],
-    ['lose', '怎么输', '两个人猜对，作者 -3，其他人 +1。'],
-    ['spec', '特别', '猜对打勾。没猜对，打一个紫色的叉。']
+    ['play', '玩法', '名字藏起来。每打一步，座位就换。这里不能发表情。'],
+    ['spec', '然后', '别人猜这句话是谁写的。猜对打勾，没猜对打一个叉。'],
+    ['win', '怎么赢', '猜你的人不到两个，你 +3，其他人 -1。'],
+    ['lose', '怎么输', '两个人猜对，你 -3，其他人 +1。']
   ],
   swap: [
-    ['play', '玩法', '轮到你，三张塔罗必须抽一张。对调、重铸，或盲换。'],
-    ['win', '怎么赢', '胡牌 +1。手里还是 7 张。'],
-    ['lose', '怎么输', '句子不被认可，就继续打，不得分。'],
-    ['spec', '特别', '红框的两张会被丢掉。盲换会请别人盖一张。']
+    ['play', '玩法', '轮到你，先从三张牌里抽一张。牌翻开，停在你面前，看清再消失。'],
+    ['spec', '对调', '点一位对手。你们各打出一张，然后换到对方那张。手里还是 7 张。'],
+    ['spec', '重铸', '点自己的两张。这两张打出去，然后牌墙再给你两张。'],
+    ['spec', '盲换', '你先盖一张。其他人也各盖一张，然后你和随机的一位交换。另外两张退还。'],
+    ['win', '怎么赢', '胡牌 +1。'],
+    ['lose', '不想用', '点跳过。这张能力就不用了，接着摸牌。']
   ],
   tour: [
-    ['play', '玩法', '从平凡岛开始。后面每座岛打两局，一共十局。'],
-    ['win', '怎么赢', '每一局按那座岛自己的办法加分。'],
-    ['lose', '怎么输', '扣分也跟着那座岛。换岛以后规则一起换。'],
-    ['spec', '特别', '平凡 +1，火山 +1，谎言看真假，暗夜看猜人，置换 +1。']
+    ['play', '玩法', '先打平凡岛。然后每座岛打两局，一共十局。'],
+    ['spec', '然后', '换岛以后，就等那座岛自己的规则。'],
+    ['win', '怎么赢', '平凡和火山胡牌 +1。置换也是 +1。'],
+    ['lose', '怎么输', '谎言看真假。暗夜看有没有猜中。扣分跟着那座岛。']
   ]
 };
 function briefKey(source) {
@@ -213,6 +215,13 @@ function button(label, fn, disabled = false, kind = '') {
   return node;
 }
 
+function abilityCue(text) {
+  const node = document.createElement('p');
+  node.className = 'ability-cue';
+  node.textContent = text;
+  return node;
+}
+
 let toastTimer = 0;
 function say(text) {
   const node = el('msg');
@@ -275,6 +284,9 @@ function update(next) {
     aimSeat = null;
     el('poke').hidden = true;
   }
+  if (!(next.phase === 'aim' && next.ability === 'recast')) pair = [];
+  if (!(next.phase === 'aim' && next.ability === 'trade')) aimSeat = null;
+  if (state && next.notice && next.notice !== state.notice) say(next.notice);
   window.tableAudio?.transition(previous, next);
   if (modePick && next.mode === modePick.mode && (next.isle || '') === (modePick.isle || '')) modePick = null;
   if (previous?.phase === 'lobby' && next.phase !== 'lobby') showEntrance(next);
@@ -363,6 +375,13 @@ function ensureTable() {
         if (!state || state.phase !== 'gift' || state.seat !== state.active) return;
         table?.armFlip?.(n);
         act('pick', {n});
+      },
+      onSeat(seat) {
+        if (!state || state.phase !== 'aim' || state.ability !== 'trade' || state.seat !== state.active) return;
+        if (seat === state.seat || !state.people[seat]) return;
+        aimSeat = seat;
+        say('和 ' + state.people[seat].name + ' 各换一张。再点确认。');
+        paint();
       },
       onArrange(ids) {
         if (!state?.hand?.length) return;
@@ -484,16 +503,33 @@ function paint() {
       if (s.river.length) actions.append(button('拿「' + s.river.at(-1) + '」', () => act('claim'), false, 'quiet'));
     }
     if (s.phase === 'aim' && mine) {
-      if (s.ability === 'trade' && aimSeat != null) {
-        actions.append(button('确认与 ' + (s.people[aimSeat]?.name || '') + ' 交换', () => act('swap', {to: aimSeat})));
-      }
-      if (s.ability === 'recast') actions.append(button('重铸这两张', () => act('recast', {ids: pair}), pair.length !== 2));
-      if (s.ability === 'blind' && picked) actions.append(button('盖上「' + picked.g + '」', () => act('blind', {id: picked.id})));
+      if (s.ability === 'trade') {
+        actions.append(abilityCue(aimSeat == null ? '点一位对手，或点下面的名字。双方各随机换一张。' : '再点确认，和 ' + (s.people[aimSeat]?.name || '') + ' 各换一张。'));
+        for (let i = 0; i < s.people.length; i++) {
+          if (i === s.seat || !s.people[i]) continue;
+          const name = s.people[i].name;
+          actions.append(button((aimSeat === i ? '已选 · ' : '对调 · ') + name, () => {
+            aimSeat = i;
+            say('和 ' + name + ' 各换一张。再点确认。');
+            paint();
+          }, false, 'quiet'));
+        }
+        if (aimSeat != null) actions.append(button('确认与 ' + (s.people[aimSeat]?.name || '') + ' 交换', () => act('swap', {to: aimSeat})));
+      } else if (s.ability === 'recast') {
+        const names = pair.map(id => s.hand.find(tile => tile.id === id)?.g).filter(Boolean);
+        actions.append(abilityCue(names.length === 2 ? '红框的两张会离开，牌墙再补两张。' : '点自己的两张牌。红框表示这两张要丢掉。'));
+        actions.append(button(names.length === 2 ? '重铸「' + names.join('」「') + '」' : '先点两张牌', () => act('recast', {ids: pair}), pair.length !== 2));
+      } else if (s.ability === 'blind') {
+        actions.append(abilityCue(picked ? '这张盖上后，你会和随机一位交换。' : '点自己的一张牌，再盖上。'));
+        if (picked) actions.append(button('盖上「' + picked.g + '」', () => act('blind', {id: picked.id})));
+      } else actions.append(abilityCue('这张能力现在不能用。'));
       actions.append(button('跳过', () => act('pass'), false, 'quiet'));
     }
-    if (s.phase === 'cover' && !s.covered && picked) {
-      actions.append(button('盖上「' + picked.g + '」', () => act('cover', {id: picked.id})));
+    if (s.phase === 'cover' && !mine && !s.covered) {
+      actions.append(abilityCue(picked ? '盖上这张，交给这一轮。' : '点自己的一张牌盖上。'));
+      if (picked) actions.append(button('盖上「' + picked.g + '」', () => act('cover', {id: picked.id})));
     }
+    if (s.phase === 'cover' && mine) actions.append(abilityCue('你的牌已经盖上，等另外三人。'));
     if (s.phase === 'doubt' && !mine && !s.voted) {
       actions.append(button('质疑', () => act('vote', {yes: true})));
       actions.append(button('放行', () => act('vote', {yes: false}), false, 'quiet'));

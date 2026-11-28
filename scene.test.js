@@ -29,6 +29,36 @@ for (const fake of [true, false]) test('lie scoring on unchallenged hand, phanto
   assert.equal(r.verdict.mark, 'check');
 });
 
+test('swap abilities move the chosen tiles and leave every hand at seven', () => {
+  const phase = (room, name) => { room.phase = name; };
+  const people = [{name: '甲'}, {name: '乙'}, {name: '丙'}, {name: '丁'}];
+  const trade = {phase: 'aim', active: 0, ability: 'trade', hands: [[1, 2], [3, 4], [5], [6]], people};
+  play(trade, 0, {op: 'swap', to: 1}, phase);
+  assert.equal(trade.phase, 'take');
+  assert.equal(trade.ability, '');
+  assert.equal(trade.hands[0].length, 2);
+  assert.equal(trade.hands[1].length, 2);
+  assert.equal([...trade.hands[0], ...trade.hands[1]].sort().join(), '1,2,3,4');
+  const recast = {phase: 'aim', active: 0, ability: 'recast', hands: [[1, 2, 3]], deck: [8, 7], ashes: [], people};
+  play(recast, 0, {op: 'recast', ids: [1, 2]}, phase);
+  assert.equal(recast.phase, 'take');
+  assert.deepEqual(recast.hands[0].slice().sort(), [3, 7, 8]);
+  assert.deepEqual(recast.ashes, [1, 2]);
+  const blind = {phase: 'aim', active: 0, ability: 'blind', hands: [[1, 2], [3, 4], [5, 6], [7, 8]], people};
+  play(blind, 0, {op: 'blind', id: 1}, phase);
+  assert.equal(blind.phase, 'cover');
+  assert.equal(blind.covers[0], 1);
+  play(blind, 1, {op: 'cover', id: 3}, phase);
+  play(blind, 2, {op: 'cover', id: 5}, phase);
+  play(blind, 3, {op: 'cover', id: 7}, phase);
+  assert.equal(blind.phase, 'take');
+  assert.equal(blind.ability, '');
+  assert.deepEqual(blind.hands.map(hand => hand.length), [2, 2, 2, 2]);
+  assert.equal(blind.hands.flat().sort().join(), '1,2,3,4,5,6,7,8');
+  assert.equal([1, 2, 3].filter(seat => blind.hands[seat].includes(1)).length, 1);
+  assert.equal(blind.hands[0].includes(1), false);
+});
+
 test('recast rejects duplicate tile IDs and preserves the entire room on rejection', () => {
   const r = {phase: 'aim', active: 0, ability: 'recast', deck: [3, 4], hands: [[1, 2]], ashes: []};
   const old = structuredClone(r);

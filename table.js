@@ -360,12 +360,14 @@ export function createTable(canvas, hooks) {
     };
   }
 
-  function addLabel(text, rel, active) {
+  function addLabel(text, rel, active, seatIndex) {
     const sprite = nameSprite(text, active, maxAniso);
     const seat = SEATS[rel];
     const place = namePlace(rel);
     sprite.scale.multiplyScalar(place.labelScale);
     sprite.position.set(seat.x + seat.out.x * place.outward, place.yLabel, seat.z + seat.out.z * place.outward);
+    sprite.userData.action = 'seat';
+    sprite.userData.seat = seatIndex;
     scene.add(sprite);
     labels.push(sprite);
   }
@@ -385,6 +387,8 @@ export function createTable(canvas, hooks) {
     const place = SEATS[rel];
     const tangent = new THREE.Vector3(place.out.z, 0, -place.out.x);
     sprite.position.set(place.x + place.out.x * spot.outward + tangent.x * spot.side, spot.yAvatar, place.z + place.out.z * spot.outward + tangent.z * spot.side);
+    sprite.userData.action = 'seat';
+    sprite.userData.seat = seat;
     scene.add(sprite);
     labels.push(sprite);
   }
@@ -534,10 +538,11 @@ export function createTable(canvas, hooks) {
     mesh.userData.flip = performance.now();
     mesh.userData.forMe = !!holdCamera;
     mesh.userData.holdSky = !!holdCamera;
+    if (holdCamera) holdLook(4000);
     mesh.userData.ability = ability || '';
     mesh.userData.reveal = true;
     mesh.userData.baseQuat = mesh.quaternion.clone();
-    mesh.userData.until = performance.now() + 1680;
+    mesh.userData.until = performance.now() + 4200;
     scene.add(mesh);
     fx.push(mesh);
     api.moving = true;
@@ -546,6 +551,8 @@ export function createTable(canvas, hooks) {
   function cardLay() {
     return flatUp.clone();
   }
+
+  const cardRead = new THREE.Vector3(0, 1.55, 0.18);
 
   function giftShot() {
     const aspect = camera.aspect || 1;
@@ -847,10 +854,13 @@ export function createTable(canvas, hooks) {
         const rel = visualRel(state, seat);
         const person = state.people[seat];
         const text = person ? person.name : '空位';
-        addLabel(text, rel, live && seat === state.active);
+        addLabel(text, rel, live && seat === state.active, seat);
         if (person) addAvatar(person, seat, rel);
       }
       api.labelKey = labelKey;
+    }
+    if (state.phase === 'aim' && state.ability === 'trade' && state.seat === state.active) {
+      for (const sprite of labels) if (sprite.userData.action === 'seat') pickables.push(sprite);
     }
     if (revealing) api.flipped = true;
     if (state.ability && state.ability !== api.powerShown && !api.flipped) {
@@ -901,7 +911,13 @@ export function createTable(canvas, hooks) {
     return (camera.aspect || 1) < 0.9 ? 'phone' : 'desktop';
   }
 
+  function holdLook(ms) {
+    const until = performance.now() + ms;
+    if (!api.lookUntil || until > api.lookUntil) api.lookUntil = until;
+  }
+
   function giftFraming() {
+    if (api.lookUntil && performance.now() < api.lookUntil) return true;
     if (api.state?.phase === 'gift' && api.state.seat === api.state.active) return true;
     return fx.some(mesh => mesh.userData.holdSky);
   }
@@ -1197,6 +1213,7 @@ export function createTable(canvas, hooks) {
     else if (hit.userData.action === 'draw') hooks.onDraw();
     else if (hit.userData.action === 'claim') hooks.onClaim();
     else if (hit.userData.action === 'gift') hooks.onGift?.(hit.userData.gift);
+    else if (hit.userData.action === 'seat') hooks.onSeat?.(hit.userData.seat);
   }
 
   canvas.addEventListener('pointerdown', onDown, {passive: false});
@@ -1372,6 +1389,10 @@ export function createTable(canvas, hooks) {
         }
       }
     }
+    if (api.lookUntil && now >= api.lookUntil) {
+      api.lookUntil = 0;
+      frameCamera();
+    }
     for (let i = fx.length - 1; i >= 0; i--) {
       api.moving = true;
         const gone = fx[i];
@@ -1416,6 +1437,13 @@ export function createTable(canvas, hooks) {
           mesh.quaternion.copy(mesh.userData.baseQuat).multiply(
             new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), ease * Math.PI)
           );
+          if (mesh.userData.ability && spin > 0.45) {
+            if (!mesh.userData.read) {
+              mesh.userData.target = cardRead.clone();
+              mesh.userData.read = true;
+            }
+            mesh.scale.setScalar(1.46 + Math.min(1, (age - 320) / 360) * 1.15);
+          }
           if (spin > 0.5 && mesh.userData.ability && !mesh.userData.shownFace) {
             const face = tarotFaceMaterial(mesh.userData.ability, true).clone();
             face.transparent = true;
@@ -1425,10 +1453,10 @@ export function createTable(canvas, hooks) {
             mesh.userData.fadeMats[5] = face;
             mesh.userData.shownFace = true;
           }
-          if (age > 760) {
-            const fade = Math.min(1, (age - 760) / 560);
+          if (age > 3000) {
+            const fade = Math.min(1, (age - 3000) / 800);
             for (const mat of mesh.material) mat.opacity = 1 - fade;
-            if (mesh.userData.holdSky) {
+            if (fade >= 1 && mesh.userData.holdSky) {
               mesh.userData.holdSky = false;
               frameCamera();
             }
@@ -1611,7 +1639,7 @@ export function createTable(canvas, hooks) {
   return {
     setMood,
     burst,
-    armFlip(n) { api.flipId = n; },
+    armFlip(n) { api.flipId = n; holdLook(4600); frameCamera(); },
     zoomed() { return api.zoomId != null; },
     clearZoom: endZoom,
     sync(state, local) {
