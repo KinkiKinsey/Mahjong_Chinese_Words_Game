@@ -195,7 +195,7 @@ let state = null, order = [], selected = null, pendingDiscard = null, pendingDel
 let seenBurn = '', seenVerdict = '', seenPower = '', coverNoted = '';
 let burnBarKey = '';
 let burnBarUntil = 0;
-let tableMode = 'isle', tableIsle = 'plain', aimSeat = null, pair = [], seenEvents = new Set(), eventsReady = false, helpFocus = null, previewRole = '', modePick = null, launchSent = false;
+let tableMode = 'isle', tableIsle = 'plain', aimSeat = null, pair = [], seenEvents = new Set(), eventsReady = false, helpFocus = null, previewRole = '', reselecting = false, modePick = null, launchSent = false;
 let flatFallback = false, listOpen = false, maskId = null;
 const codeFromLink = new URLSearchParams(location.search).get('room');
 el('code').value = codeFromLink || '';
@@ -711,7 +711,10 @@ function paintCast() {
   if (box.hidden) return;
   const mine = state.people[state.seat];
   const locked = !!mine.locked;
-  if (!previewRole || locked) previewRole = mine.role || previewRole;
+  if (locked) {
+    reselecting = false;
+    previewRole = mine.role || previewRole;
+  } else if (!reselecting && !previewRole) previewRole = mine.role || '';
   box.replaceChildren();
   const note = document.createElement('details');
   note.className = 'letter';
@@ -761,9 +764,21 @@ function paintCast() {
         say('先点一位');
         return;
       }
+      if (mine.ready && mine.role !== previewRole) await act('ready', {ready: false});
       const seated = await act('role', {role: previewRole});
-      if (seated) act('ready', {ready: true});
+      if (seated) {
+        reselecting = false;
+        await act('ready', {ready: true});
+      }
     }));
+    if (previewRole || mine.role) {
+      box.append(button('取消选择', async () => {
+        reselecting = true;
+        previewRole = '';
+        if (mine.ready) await act('ready', {ready: false});
+        else paint();
+      }, false, 'quiet'));
+    }
   } else {
     box.append(button(mine.ready ? '取消准备' : '准备', () => act('ready', {ready: !mine.ready})));
   }
@@ -1503,6 +1518,7 @@ function enter(op) {
     }
   }
   previewRole = '';
+  reselecting = false;
   openTale(() => act(op, data));
 }
 el('create').onclick = () => enter(joining ? 'join' : 'create');
@@ -1603,6 +1619,7 @@ function showMenu() {
   generation++;
   delete localStorage.role;
   previewRole = '';
+  reselecting = false;
   el('sideMore').open = false;
   el('emoteBox').hidden = true;
   el('poke').hidden = true;

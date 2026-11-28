@@ -261,6 +261,7 @@ header{border-bottom:1px solid #e7c791}
 .cast-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
 .cast-row button{min-height:44px;padding:6px 4px 8px;background:#182830;color:#fff4d9;border:0;border-radius:2px}
 .cast-row button.portrait{padding:0;overflow:hidden}
+.cast-row button.portrait[aria-pressed="true"]{background:#1b141b;color:#f8efd9;box-shadow:0 0 0 2px #e7c791,0 0 18px #e7c791}
 .cast-row button.portrait img{display:block;width:100%;height:auto;aspect-ratio:418/941;object-fit:contain;object-position:center;background:#1b141b}
 .cast-row button.portrait span{display:block;padding:4px 2px 6px;font-size:13px}
 .cast-row button.portrait small{display:block;font-size:11px;opacity:.8}
@@ -313,7 +314,7 @@ header{border-bottom:1px solid #e7c791}
 #entrance.go b{animation:fieldTitle .7s ease both}
 @keyframes fieldIn{from{background:#e7c791}to{background:#1b141b00}}
 @keyframes fieldTitle{from{transform:scale(1.4);opacity:0}to{transform:none;opacity:1}}
-.cast-face{display:block;width:48px;height:60px;border-radius:2px;background:#1b141b center 20% / cover no-repeat;border:1px solid #e7c791}
+.cast-face{display:block;width:48px;height:60px;border-radius:2px;background:#1b141b center top / cover no-repeat;border:1px solid #e7c791}
 .cast-face[data-role="afei"]{background-image:url(/cast/afei-head.jpg)}
 .cast-face[data-role="qingxu"]{background-image:url(/cast/qingxu-head.jpg)}
 .cast-face[data-role="chengye"]{background-image:url(/cast/chengye-head.jpg)}
@@ -438,7 +439,7 @@ header{border-bottom:1px solid #e7c791}
   #app.lobby #sideMore{grid-column:3;grid-row:1;justify-self:end}
   #app.lobby #ledger{grid-column:1;grid-row:1}
   #app.lobby #sideMore[open],#app.lobby #emoteBox{position:fixed;top:calc(108px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));bottom:auto;width:auto;max-height:min(42dvh,320px);z-index:24}
-  #app.lobby #actions{position:sticky;bottom:0;z-index:15;background:#1b141bf2;padding-top:8px}
+  #app.lobby #actions{position:static;z-index:auto;background:transparent;padding-top:8px}
   #app.lobby #actions button{width:100%;min-height:52px}
 }
 #app.lobby #board{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;overflow:visible}

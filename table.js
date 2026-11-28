@@ -27,7 +27,7 @@ function roleCanvas(role) {
   const scale = Math.max(320 / img.naturalWidth, 400 / img.naturalHeight);
   const w = img.naturalWidth * scale;
   const h = img.naturalHeight * scale;
-  ctx.drawImage(img, (320 - w) / 2, (400 - h) * 0.2, w, h);
+  ctx.drawImage(img, (320 - w) / 2, 0, w, h);
   roleFaces.set(role, canvas);
   return canvas;
 }
@@ -381,7 +381,7 @@ export function createTable(canvas, hooks) {
     const tex = new THREE.CanvasTexture(api.state?.night ? maskCanvas() : (roleCanvas(person?.role) || avatarCanvas(seat)));
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false}));
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false, toneMapped: false, fog: false}));
     const spot = namePlace(rel);
     sprite.scale.set(spot.avatar[0], spot.avatar[1], 1);
     const place = SEATS[rel];

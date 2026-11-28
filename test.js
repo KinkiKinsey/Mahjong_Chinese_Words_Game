@@ -652,8 +652,10 @@ test('a waiting room keeps the role until someone leaves for the menu',async()=>
   const holding=await req(3,'ready',{ready:true});
   assert.equal(holding.phase,'lobby');
   await req(0,'ready',{ready:false});
-  const locked=await req(0,'role',{role:'qingxu'},false);
-  assert.equal(locked.error,'这一趟已经选定角色');
+  const changed=await req(0,'role',{role:'qingxu'});
+  assert.equal(changed.people[0].role,'qingxu');
+  assert.equal(changed.people[0].locked,false);
+  await req(0,'role',{role:'afei'});
   const shifted=await req(0,'mode',{mode:'isle',isle:'volcano'});
   assert.equal(shifted.mode,'isle');
   assert.equal(shifted.isle,'volcano');

@@ -150,7 +150,7 @@ function start(r){
   const deck=rigged||tiles.map((_,i)=>i);
   if(!rigged)for(let i=deck.length-1;i>0;i--){const j=randomInt(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}
   Object.assign(r,{round:r.round+1,active:r.round%4,deck,claim:false,river:[],count:0,proposal:null,result:'',skipMeld:null,hands:r.people.map(()=>deck.splice(-7))});
-  r.people.forEach(p=>p.ready=false);
+  r.people.forEach(p=>{p.ready=false;if(p.role)p.roleLock=true});
   const planted=nextPhantom;nextPhantom=null;
   r.emote=null;
   seedRound(r,planted);
@@ -317,7 +317,6 @@ function move(r,i,b){
     need(!r.people[i].ready,'先取消准备，再换人');
     need(roleOk(b.role),'没有这个角色');
     r.people[i].role=b.role;
-    if(r.wait)r.people[i].roleLock=true;
     return
   }
   if(b.op==='mode'){
