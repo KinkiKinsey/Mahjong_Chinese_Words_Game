@@ -1,8 +1,10 @@
 (() => {
  const prefs = JSON.parse(localStorage.getItem('tableSoundPrefs') || '{}');
- const toggle = document.querySelector('#soundToggle');
- if (!toggle) return;
- let muted = prefs.muted === true;
+ const musicBtn = document.querySelector('#soundToggle');
+ const fxBtn = document.querySelector('#fxToggle');
+ if (!musicBtn || !fxBtn) return;
+ let musicMuted = prefs.musicMuted === true || prefs.muted === true;
+ let fxMuted = prefs.fxMuted === true;
  let ctx, phase = 'lobby', meld = false, island = '', request = 0, atTable = false, unlocked = false, narrating = false, heard = false;
  const musicEl = new Audio();
  musicEl.loop = true;
@@ -14,7 +16,7 @@
  musicEl.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;opacity:0;pointer-events:none';
  document.body.appendChild(musicEl);
  if (navigator.audioSession) navigator.audioSession.type = 'playback';
- if (!muted) {
+ if (!musicMuted) {
   musicEl.src = '/audio/login.m4a';
   musicEl.dataset.key = 'login';
  }
@@ -41,11 +43,13 @@
   return source;
  }
  function paintToggle() {
-  toggle.textContent = muted ? '静音' : '声音';
-  toggle.setAttribute('aria-pressed', muted ? 'false' : 'true');
+  musicBtn.textContent = musicMuted ? '背景关' : '背景';
+  musicBtn.setAttribute('aria-pressed', musicMuted ? 'false' : 'true');
+  fxBtn.textContent = fxMuted ? '按键关' : '按键';
+  fxBtn.setAttribute('aria-pressed', fxMuted ? 'false' : 'true');
  }
  function track() {
-  if (muted) return 'off';
+  if (musicMuted) return 'off';
   if (narrating) return 'volcano';
   if (!atTable) return 'login';
   if (['lobby', 'ended', 'finished'].includes(phase)) return 'lobby';
@@ -72,7 +76,7 @@
  }
  musicEl.addEventListener('playing', () => { heard = true; });
  musicEl.addEventListener('canplay', () => {
-  if (unlocked && !muted && musicEl.paused) musicEl.play().then(() => { heard = true; }).catch(() => {});
+  if (unlocked && !musicMuted && musicEl.paused) musicEl.play().then(() => { heard = true; }).catch(() => {});
  });
  let fade = 0;
  function fadeTo(target, done) {
@@ -98,7 +102,7 @@
    music();
    const started = musicEl.play();
    if (started) started.then(() => { heard = true; }).catch(() => {});
-   fadeTo(muted ? 0 : 0.22);
+   fadeTo(musicMuted ? 0 : 0.22);
    return;
   }
   fadeTo(0, () => {
@@ -107,9 +111,21 @@
    music();
   });
  }
- async function effect() {}
+ async function effect(key) {
+  if (fxMuted || !ctx || ctx.state !== 'running' || document.hidden || !key) return;
+  try {
+   const bytes = await buffer(key);
+   if (!document.hidden && !fxMuted) play(bytes, false, 0.45);
+  } catch {}
+ }
+ function voice(id) {
+  if (fxMuted || !id) return;
+  const audio = new Audio('/audio/lines/' + id + '.m4a');
+  audio.volume = 1;
+  audio.play().catch(() => {});
+ }
  function tryAuto() {
-  if (muted || document.hidden || !musicEl.src) return;
+  if (musicMuted || document.hidden || !musicEl.src) return;
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
   const started = musicEl.play();
   if (started) started.then(() => { unlocked = true; heard = true; }).catch(() => {});
@@ -117,11 +133,11 @@
  tryAuto();
  window.addEventListener('pageshow', tryAuto);
  function gesture(event) {
-  if (event.target?.closest?.('#soundToggle, #create, #solo, #storyNext, #storySkip')) return;
+  if (event.target?.closest?.('#soundToggle, #fxToggle, #create, #solo, #storyNext, #storySkip')) return;
   unlocked = true;
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
-  const started = musicEl.play();
-  if (started) started.then(() => { heard = true; }).catch(() => {});
+  if (!musicMuted) music();
+  if (fxMuted) return;
   try {
    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
    if (ctx.state !== 'running') ctx.resume().catch(() => {});
@@ -136,25 +152,17 @@
   else music();
  });
  function save() {
-  localStorage.setItem('tableSoundPrefs', JSON.stringify({muted}));
+  localStorage.setItem('tableSoundPrefs', JSON.stringify({musicMuted, fxMuted}));
   paintToggle();
   music();
  }
- toggle.onclick = () => {
-  if (!heard) {
-   muted = false;
-   unlocked = true;
-   if (navigator.audioSession) navigator.audioSession.type = 'playback';
-   if (!musicEl.src) {
-    musicEl.src = '/audio/login.m4a';
-    musicEl.dataset.key = 'login';
-   }
-   const started = musicEl.play();
-   if (started) started.then(() => { heard = true; }).catch(() => {});
-   save();
-   return;
-  }
-  muted = !muted;
+ musicBtn.onclick = () => {
+  musicMuted = !musicMuted;
+  unlocked = true;
+  save();
+ };
+ fxBtn.onclick = () => {
+  fxMuted = !fxMuted;
   save();
  };
  paintToggle();
@@ -178,7 +186,7 @@
   else if (next.phase === 'compose') effect(next.remaining < old.remaining ? 'draw' : 'claim');
   else if (next.phase === 'take') effect('discard');
  }
- window.tableAudio = {effect, transition, narrate, gate() {
+ window.tableAudio = {effect, voice, transition, narrate, gate() {
   atTable = false;
   phase = 'lobby';
   island = '';

@@ -283,6 +283,7 @@ function runBots(r){
   }
 }
 const faces=new Set(['haha','jiuzhe','bufu','jile','shenle','wuyu','haopai','mogui','guile','kanwo','chouxiang','aile','chaofeng','guzhang','tanqi','wenhao','huole','chonga','xiaci','wenle','shit','shit2','shit3','chou','la','pen','liekai','goutou','chigua']);
+const lines=new Map([['hule','我胡了'],['xixi','嘻嘻'],['kuai','快一点'],['ganma','你干什么'],['simiao','寺妙飞天冰绷绑'],['kinki','这把输了kinki请吃饭'],['hua','还是我家花最聪明']]);
 function move(r,i,b){
   if(b.op==='words'){
     need(typeof b.text==='string'&&b.text.trim(),'请写入要加的字');
@@ -308,6 +309,14 @@ function move(r,i,b){
     const ev={id:(r.eventSeq=(r.eventSeq||0)+1),from:i,to,face:b.face,at:r.people[i].emoteAt};
     r.events=r.events||[];r.events.push(ev);if(r.events.length>24)r.events.shift();
     r.emote=ev;
+    return
+  }
+  if(b.op==='line'){
+    need(lines.has(b.line),'没有这句');
+    need(!r.people[i].lineAt||Date.now()-r.people[i].lineAt>=280,'说得太快了');
+    r.people[i].lineAt=Date.now();
+    const said={id:(r.eventSeq=(r.eventSeq||0)+1),from:i,line:b.line,text:lines.get(b.line),at:r.people[i].lineAt};
+    r.lines=r.lines||[];r.lines.push(said);if(r.lines.length>32)r.lines.shift();
     return
   }
   if(b.op==='role'){
@@ -414,13 +423,16 @@ function view(r,i){
  sentence:p?.sentence,note:p?.note,meld:p?.meld||'',voted:p?i in (p.guesses||p.votes):false,result:r.result,
  meldOff:r.phase==='take'&&r.skipMeld!=null&&r.skipMeld===r.river.at(-1),
  emote:r.emote&&Date.now()-r.emote.at<8000?{id:r.emote.id,from:r.emote.from,to:r.emote.to,face:r.emote.face,at:r.emote.at}:null,
+ lines:(r.lines||[]).filter(item=>Date.now()-item.at<6500).map(({id,from,line,text})=>({id,from,line,text})),
  tally:p&&!['vote','doubt','guess'].includes(r.phase)?Object.values(p.votes||{}).filter(Boolean).length+' 票认可 / '+Object.values(p.votes||{}).length+' 票已投':''
  };
  return present(r,i,base)
 }
 const musicFiles={
  '/audio/login.m4a':'audio/login.m4a','/audio/lobby.m4a':'audio/lobby.m4a','/audio/plain.m4a':'audio/plain.m4a',
- '/audio/volcano.m4a':'audio/volcano.m4a','/audio/lie.m4a':'audio/lie.m4a','/audio/night.m4a':'audio/night.m4a','/audio/swap.m4a':'audio/swap.m4a'
+ '/audio/volcano.m4a':'audio/volcano.m4a','/audio/lie.m4a':'audio/lie.m4a','/audio/night.m4a':'audio/night.m4a','/audio/swap.m4a':'audio/swap.m4a',
+ '/audio/lines/hule.m4a':'audio/lines/hule.m4a','/audio/lines/xixi.m4a':'audio/lines/xixi.m4a','/audio/lines/kuai.m4a':'audio/lines/kuai.m4a',
+ '/audio/lines/ganma.m4a':'audio/lines/ganma.m4a','/audio/lines/simiao.m4a':'audio/lines/simiao.m4a','/audio/lines/kinki.m4a':'audio/lines/kinki.m4a','/audio/lines/hua.m4a':'audio/lines/hua.m4a'
 };
 function streamFile(req,res,name,type='audio/mp4'){
  const file=new URL(name,import.meta.url);
@@ -506,7 +518,7 @@ export async function handle(req,res){
     if(r.wait){for(const p of r.people)if(p.bot)p.ready=true}
     else{r.people.forEach(p=>p.ready=true);start(r)}
   }
-  else if(b.op==='emote'||b.op==='words'||b.op==='drop'||b.op==='keep')move(r,i,b);
+  else if(b.op==='emote'||b.op==='line'||b.op==='words'||b.op==='drop'||b.op==='keep')move(r,i,b);
   else if(b.op&&!['create','join'].includes(b.op)){need(b.match==null||b.match===r.match,'这一局已经重新开始');need(b.stage===r.stage);move(r,i,b)}
   runBots(r);
   send(200,view(r,i))

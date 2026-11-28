@@ -195,7 +195,7 @@ let state = null, order = [], selected = null, pendingDiscard = null, pendingDel
 let seenBurn = '', seenVerdict = '', seenPower = '', coverNoted = '';
 let burnBarKey = '';
 let burnBarUntil = 0;
-let tableMode = 'isle', tableIsle = 'plain', aimSeat = null, pair = [], seenEvents = new Set(), eventsReady = false, helpFocus = null, previewRole = '', reselecting = false, modePick = null, launchSent = false;
+let tableMode = 'isle', tableIsle = 'plain', aimSeat = null, pair = [], seenEvents = new Set(), eventsReady = false, seenLines = new Set(), linesReady = false, localVoice = '', localVoiceAt = 0, helpFocus = null, previewRole = '', reselecting = false, modePick = null, launchSent = false;
 let flatFallback = false, listOpen = false, maskId = null;
 const codeFromLink = new URLSearchParams(location.search).get('room');
 el('code').value = codeFromLink || '';
@@ -483,6 +483,7 @@ function paint() {
     board.append(cell);
   }
   el('emote').hidden = false;
+  el('voice').hidden = false;
   const actions = el('actions');
   actions.replaceChildren();
   const canDrop = mine && ['compose', 'discard'].includes(s.phase);
@@ -573,9 +574,14 @@ function paint() {
   el('app').classList.toggle('live', livePlay);
   fillBrief(el('playNote'), s);
   const sound = el('soundToggle');
-  if (sound) {
-    if (livePlay) el('rail').insertBefore(sound, el('emote'));
-    else el('top').appendChild(sound);
+  const fx = el('fxToggle');
+  if (sound && fx) {
+    if (livePlay) {
+      el('rail').insertBefore(fx, el('emote'));
+      el('rail').insertBefore(sound, fx);
+    } else {
+      el('top').append(sound, fx);
+    }
   }
   paintLex(picked, liveHand);
   paintFlames(s);
@@ -591,11 +597,12 @@ function paint() {
   ensureTable();
   table?.setMood?.(look);
   const marks = emoteMarks(s);
-  table?.sync(s, {order, selected, pending: pendingDiscard, fresh: freshTile, pair, marks});
+  table?.sync(s, {order, selected, pending: pendingDiscard, fresh: freshTile, pair, marks, lines: s.lines || []});
   const showDock = !el('cast').hidden || el('actions').childElementCount > 0 || !el('editor').hidden || !el('detail').hidden;
   el('dock').hidden = !showDock;
   clock();
   playEvents(s);
+  playLines(s);
 }
 
 function paintLex(picked, liveHand) {
@@ -1055,6 +1062,56 @@ function seenRel(s, seat) {
   const others = [0, 1, 2, 3].filter(index => index !== s.seat);
   const mixed = mixSeats(others, (s.stage || 1) * 17 + (s.round || 1));
   return [3, 2, 1][mixed.indexOf(seat)];
+}
+
+const voiceLines = [
+  ['hule', '我胡了'],
+  ['xixi', '嘻嘻'],
+  ['kuai', '快一点'],
+  ['ganma', '你干什么'],
+  ['simiao', '寺妙飞天冰绷绑'],
+  ['kinki', '这把输了kinki请吃饭'],
+  ['hua', '还是我家花最聪明']
+];
+
+function renderVoice() {
+  const box = el('voiceBox');
+  box.replaceChildren();
+  const title = document.createElement('p');
+  title.id = 'emoteWho';
+  title.textContent = '点一句，头像上冒出来，大家都能听见。';
+  box.append(title);
+  const row = document.createElement('div');
+  row.id = 'emoteFaces';
+  for (const [id, text] of voiceLines) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.textContent = text;
+    node.onclick = () => {
+      localVoice = id;
+      localVoiceAt = Date.now();
+      window.tableAudio?.voice?.(id);
+      act('line', {line: id});
+      box.hidden = true;
+    };
+    row.append(node);
+  }
+  box.append(row);
+}
+
+function playLines(s) {
+  const list = s.lines || [];
+  if (!linesReady) {
+    for (const item of list) seenLines.add(item.id);
+    linesReady = true;
+    return;
+  }
+  for (const item of list) {
+    if (!item || seenLines.has(item.id)) continue;
+    seenLines.add(item.id);
+    if (item.from === s.seat && item.line === localVoice && Date.now() - localVoiceAt < 2500) continue;
+    window.tableAudio?.voice?.(item.line);
+  }
 }
 
 function openEmote(seat) {
@@ -1569,8 +1626,15 @@ el('maskSheet').addEventListener('click', event => {
 });
 el('emote').onclick = () => {
   if (el('maskSheet')?.open) el('maskSheet').close();
+  el('voiceBox').hidden = true;
   el('emoteBox').hidden = !el('emoteBox').hidden;
   if (state && !el('emoteBox').hidden) renderEmotes(state);
+};
+el('voice').onclick = () => {
+  if (el('maskSheet')?.open) el('maskSheet').close();
+  el('emoteBox').hidden = true;
+  el('voiceBox').hidden = !el('voiceBox').hidden;
+  if (!el('voiceBox').hidden) renderVoice();
 };
 el('invite').onclick = async () => {
   const link = location.href;
@@ -1605,6 +1669,7 @@ function showMenu() {
   reselecting = false;
   el('sideMore').open = false;
   el('emoteBox').hidden = true;
+  el('voiceBox').hidden = true;
   el('poke').hidden = true;
   state = null;
   signature = '';
@@ -1618,6 +1683,7 @@ function showMenu() {
   el('entry').hidden = false;
   window.tableAudio?.gate?.();
   if (el('soundToggle')) el('top').appendChild(el('soundToggle'));
+  if (el('fxToggle')) el('top').appendChild(el('fxToggle'));
 }
 async function leaveTable() {
   const current = state;
@@ -1679,6 +1745,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     el('poke').hidden = true;
     el('emoteBox').hidden = true;
+    el('voiceBox').hidden = true;
     table?.clearZoom?.();
     if (el('ledgerBox')) el('ledgerBox').hidden = true;
     if (el('helpSheet').open) el('helpClose').click();

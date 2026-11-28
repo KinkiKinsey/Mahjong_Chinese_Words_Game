@@ -132,6 +132,9 @@ test('an emote reaches every seat without moving the tiles',async()=>{
  assert.equal(sent.emote.from,0);
  assert.equal(sent.emote.to,1);
  assert.equal(sent.emote.face,'jiuzhe');
+ const said=await req(0,'line',{line:'hule'});
+ assert.equal(said.lines.some(item=>item.line==='hule'&&item.from===0&&item.text==='我胡了'),true);
+ assert.equal(said.hand.length,before.hand);
  assert.equal(sent.phase,before.phase);
  assert.equal(sent.stage,before.stage);
  assert.equal(sent.hand.length,before.hand);
@@ -146,6 +149,10 @@ test('an emote reaches every seat without moving the tiles',async()=>{
  await req(0,'create',{name:'甲'});
  await req(1,'join',{name:'乙'});
  await req(0,'emote',{to:1,face:'chaofeng'});
+ const heard=await req(0,'line',{line:'kuai'});
+ const reply=await req(1,'line',{line:'ganma'});
+ assert.equal(reply.lines.filter(item=>item.from===0&&item.text==='快一点').length,1);
+ assert.equal(reply.lines.filter(item=>item.from===1&&item.text==='你干什么').length,1);
  const seen=await req(1);
  assert.equal(seen.phase,'lobby');
  assert.equal(seen.emote.from,0);
@@ -406,6 +413,8 @@ test('chinese page and three.js are served',async()=>{
   assert.match(home.body,/进入房间/);
   assert.match(home.body,/申请胡牌/);
   assert.match(home.body,/发表情/);
+  assert.match(home.body,/语音包/);
+  assert.match(home.body,/fxToggle/);
   assert.match(home.body,/加入词库/);
   assert.match(home.body,/每种字最多四张/);
   assert.match(home.body,/准备、打牌、认可时都能发/);

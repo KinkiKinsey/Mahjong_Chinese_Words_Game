@@ -13,7 +13,8 @@
   <header>
     <div id="top"><h1>文字麻将</h1><span id="room"></span>
       <button id="help" type="button">玩法 ？</button>
-      <button id="soundToggle" type="button" aria-pressed="true">声音</button>
+      <button id="soundToggle" type="button" aria-pressed="true">背景</button>
+      <button id="fxToggle" type="button" aria-pressed="true">按键</button>
     </div>
     <p id="clock"></p>
     <p id="status"></p>
@@ -49,6 +50,7 @@
     <button id="ledger" type="button" hidden aria-pressed="false">记分板</button>
     <div id="ledgerBox" hidden></div>
     <button id="emote" type="button" hidden>发表情</button>
+    <button id="voice" type="button" hidden>语音包</button>
     <div id="board"></div>
     <div id="emoteBox" hidden>
       <p id="emoteWho">先选一个对手</p>
@@ -56,6 +58,7 @@
       <div id="emoteTargets"></div>
       <div id="emoteFaces"></div>
     </div>
+    <div id="voiceBox" hidden></div>
     <details id="sideMore">
       <summary>设置</summary>
       <div id="playNote" class="brief"></div>

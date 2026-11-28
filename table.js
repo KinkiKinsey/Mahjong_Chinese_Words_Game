@@ -884,6 +884,7 @@ export function createTable(canvas, hooks) {
     setMood(state.island || 'plain');
     if (api.zoomId != null && !keep.has('mine:' + api.zoomId)) api.zoomId = null;
     syncMarks(state, local?.marks);
+    syncBubbles(state, local?.lines);
     frameCamera();
     api.dirty = true;
     api.moving = true;
@@ -1430,6 +1431,73 @@ export function createTable(canvas, hooks) {
       }
     }
     return moving;
+  }
+
+  const bubbles = new Map();
+  function bubbleSprite(text) {
+    const canvas = document.createElement('canvas');
+    const width = Math.max(280, text.length * 58);
+    canvas.width = width;
+    canvas.height = 150;
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = 'rgba(255,246,223,0.96)';
+    pen.beginPath();
+    pen.roundRect(8, 6, width - 16, 96, 28);
+    pen.fill();
+    pen.beginPath();
+    pen.moveTo(width / 2 - 16, 102);
+    pen.lineTo(width / 2 + 16, 102);
+    pen.lineTo(width / 2, 138);
+    pen.closePath();
+    pen.fill();
+    pen.fillStyle = '#1b141b';
+    pen.font = 'bold 46px "PingFang SC","Microsoft YaHei",sans-serif';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillText(text, width / 2, 54);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthTest: false, toneMapped: false}));
+    sprite.userData.aspect = width / 150;
+    return sprite;
+  }
+  function syncBubbles(state, lines) {
+    const list = state && !['lobby', 'ended', 'finished'].includes(state.phase) ? (lines || []) : [];
+    const keep = new Set(list.map(item => item.id));
+    for (const [id, sprite] of bubbles) {
+      if (keep.has(id)) continue;
+      scene.remove(sprite);
+      sprite.material.map?.dispose();
+      sprite.material.dispose();
+      bubbles.delete(id);
+    }
+    const stack = new Map();
+    for (const item of list) {
+      const n = stack.get(item.from) || 0;
+      stack.set(item.from, n + 1);
+      let sprite = bubbles.get(item.id);
+      if (!sprite) {
+        sprite = bubbleSprite(item.text || '');
+        scene.add(sprite);
+        bubbles.set(item.id, sprite);
+      }
+      const rel = visualRel(state, item.from);
+      const lift = n * 0.46;
+      if (rel === 0) {
+        const phone = viewKind() === 'phone';
+        sprite.position.set(phone ? -0.2 : -0.35, (phone ? 1.85 : 1.72) + lift, phone ? 2.7 : 2.85);
+      } else {
+        const place = SEATS[rel];
+        const spot = namePlace(rel);
+        sprite.position.set(
+          place.x + place.out.x * spot.outward,
+          spot.yAvatar + spot.avatar[1] * 0.85 + 0.42 + lift,
+          place.z + place.out.z * spot.outward
+        );
+      }
+      const height = rel === 0 ? 0.42 : 0.34;
+      sprite.scale.set(height * sprite.userData.aspect, height, 1);
+    }
   }
 
   function frame(now) {
